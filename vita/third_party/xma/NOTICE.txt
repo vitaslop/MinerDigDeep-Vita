@@ -1,0 +1,7 @@
+Miner: Dig Deep (PS Vita port) uses code of FFmpeg (https://ffmpeg.org), licensed under the GNU Lesser General Public
+License version 2.1 or later (see COPYING.LGPLv2.1 next to this file), to decode the Xbox 360 sound data (XMA2) of the
+player's own game package.
+
+The FFmpeg files used are an unmodified subset of FFmpeg 8.0.1 (libavcodec wmaprodec.c and the files it needs) plus
+small glue files of this port under the same licence. Their source is in the port's source archive (vita/third_party/xma),
+which also lets you rebuild the app with a modified version of that library.

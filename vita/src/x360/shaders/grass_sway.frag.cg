@@ -1,0 +1,15 @@
+// grass_sway.fxo (Xenos ucode): u += 0.14 * sin(time_ms * 0.0008 + v * 1.57075) * (1 - v) in the texture's own uv, so
+// the top sways and the bottom row stays. texRect = (u0, v0, w, h) of the whole source texture in its atlas page; unset
+// (0) = standalone texture. Sampling clamps to it (XNA SpriteBatch leaves sampler 0 on Clamp).
+float4 main(float2 vUv : TEXCOORD0, float4 vCol : COLOR,
+            uniform sampler2D uTex, uniform float time, uniform float4 texRect) : COLOR {
+    float4 r = texRect;
+    if (r.z <= 0.0) r = float4(0.0, 0.0, 1.0, 1.0);
+    float lu = (vUv.x - r.x) / r.z;
+    float lv = (vUv.y - r.y) / r.w;
+    float a = lv * 1.57075 + time * 0.00079999998;
+    a = frac(a * 0.159154937 + 0.5) * 6.28318548 - 3.14159274;  // the ucode's range reduction before sin
+    float su = 0.140000001 * sin(a) * (1.0 - lv) + lu;
+    float2 t = float2(r.x + saturate(su) * r.z, r.y + saturate(lv) * r.w);
+    return tex2D(uTex, t) * vCol;
+}

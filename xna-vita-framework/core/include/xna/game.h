@@ -1,0 +1,156 @@
+// FW: game loop. XNA Game / GameTime / GameComponent / DrawableGameComponent / GameServiceContainer.
+// Fixed-step Update as XNA 4 Game.Tick (1/60 s = 166667 ticks, catch-up capped at 500 ms, as MDD frame_step.h), driven only
+// through Backend (NowMicros / WaitMicros / PumpEvents / Present) so it runs headless on NullBackend.
+#pragma once
+#include <cstdint>
+#include <vector>
+#include <string>
+#include <xna/backend.h>
+#include <xna/perf.h>
+#include <xna/pacing.h>
+
+namespace xna {
+
+struct TimeSpan {
+    int64_t Ticks = 0;  // 100 ns
+    TimeSpan() {}
+    explicit TimeSpan(int64_t t) : Ticks(t) {}
+    static TimeSpan FromMilliseconds(double ms) { return TimeSpan((int64_t)(ms * 10000.0)); }
+    static TimeSpan FromSeconds(double s) { return TimeSpan((int64_t)(s * 10000000.0)); }
+    double TotalMilliseconds() const { return (double)Ticks / 10000.0; }
+    double TotalSeconds() const { return (double)Ticks / 10000000.0; }
+    int Milliseconds() const { return (int)((Ticks / 10000) % 1000); }  // C# TimeSpan.Milliseconds (component, truncating)
+    TimeSpan operator+(const TimeSpan& o) const { return TimeSpan(Ticks + o.Ticks); }
+    TimeSpan operator-(const TimeSpan& o) const { return TimeSpan(Ticks - o.Ticks); }
+    bool operator==(const TimeSpan& o) const { return Ticks == o.Ticks; }
+    bool operator<(const TimeSpan& o) const { return Ticks < o.Ticks; }
+};
+
+struct GameTime {
+    TimeSpan TotalGameTime, ElapsedGameTime;
+    bool IsRunningSlowly = false;
+};
+
+// Pure fixed-step accumulator (same arithmetic as MDD frame_step.h).
+struct FixedStep {
+    int64_t target = 166667;  // TargetElapsedTime ticks
+    static const int64_t kMaxElapsedTicks = 5000000;
+    int64_t accumulated = 0;
+    int updateFrameLag = 0;
+    bool isRunningSlowly = false;
+    uint64_t totalSteps = 0;
+    // Returns the number of Updates to run now (0 = early: wait WaitMicros()).
+    int Tick(uint64_t elapsedMicros);
+    uint64_t WaitMicros() const;
+    void Reset() { accumulated = 0; updateFrameLag = 0; isRunningSlowly = false; }  // FW: drop the time debt after a suspend
+};
+
+class Game;
+
+class GameComponent {
+public:
+    explicit GameComponent(Game* g) : game_(g) {}
+    virtual ~GameComponent() {}
+    virtual void Initialize() {}
+    virtual void Update(const GameTime&) {}
+    virtual class DrawableGameComponent* AsDrawable() { return nullptr; }  // no RTTI: drawables override
+    bool Enabled = true;
+    int UpdateOrder = 0;
+    Game* GetGame() const { return game_; }
+protected:
+    Game* game_;
+};
+
+class DrawableGameComponent : public GameComponent {
+public:
+    explicit DrawableGameComponent(Game* g) : GameComponent(g) {}
+    virtual void LoadContent() {}
+    virtual void UnloadContent() {}
+    virtual void Draw(const GameTime&) {}
+    DrawableGameComponent* AsDrawable() override { return this; }
+    bool Visible = true;
+    int DrawOrder = 0;
+};
+
+// Key = address of a per-type tag (no RTTI needed).
+template <class T> struct ServiceKey { static const void* Id() { static const char tag = 0; return &tag; } };
+
+class GameServiceContainer {
+public:
+    template <class T> void AddService(T* p) { Set(ServiceKey<T>::Id(), p); }
+    template <class T> T* GetService() const { return static_cast<T*>(Find(ServiceKey<T>::Id())); }
+    template <class T> void RemoveService() { Set(ServiceKey<T>::Id(), nullptr); }
+private:
+    struct Entry { const void* key; void* p; };
+    void Set(const void* k, void* p);
+    void* Find(const void* k) const;
+    std::vector<Entry> v_;
+};
+
+class Game {
+public:
+    Game() {}
+    virtual ~Game() {}
+    // Run: Initialize (components, LoadContent), loop until Exit() or the backend stops pumping, UnloadContent.
+    void Run();
+    // One iteration of the loop with real time `elapsedMicros` since the previous Tick (what Run does per frame, minus waiting
+    // and presenting). Returns the number of Updates run. For tests / hosts that own the loop. Calls Initialize first if needed.
+    int Tick(uint64_t elapsedMicros);
+    void Exit() { exiting_ = true; }
+    bool IsExiting() const { return exiting_; }
+
+    bool IsFixedTimeStep = true;
+    TimeSpan TargetElapsedTime = TimeSpan(166667);
+    bool IsActive = true;
+    // FW: suspend-resume (card SUSPEND-STEP). Backend focus or an elapsed gap above SuspendGapMicros (0 = off, old behaviour) is a
+    // suspend: Deactivated/Activated hooks run, IsActive follows focus, and the gap is dropped (one target step, no catch-up burst).
+    uint64_t SuspendGapMicros = 0;
+    bool DeterministicStep = false;  // FW: FW-FIXED-STEP-SCRIPT. true: every Tick runs exactly one Update/Draw of TargetElapsedTime whatever the real time (scripted, repeatable runs)
+    int MaxUpdatesPerTick = 0;  // FW: 0 = unlimited (old); >0 caps the Updates run per Tick (the rest of the debt is dropped)
+    virtual void OnActivated() {}
+    virtual void OnDeactivated() {}
+    GameServiceContainer Services;
+    std::vector<GameComponent*> Components;  // not owned; Initialize() runs for each at startup (or on Add if running)
+    void AddComponent(GameComponent* c);
+    void RemoveComponent(GameComponent* c);
+    const GameTime& CurrentGameTime() const { return time_; }
+    uint64_t UpdateCount() const { return updates_; }
+    uint64_t DrawCount() const { return draws_; }
+    // FW: perf. Frame-time recorder, fed once per presented frame by Tick. Off by default (Perf.enabled = true or EnablePerf).
+    // Run() writes a summary line to PerfFile on exit when set; call Perf.WriteSummary per scene.
+    PerfRecorder Perf;
+    std::string PerfFile;  // e.g. "ux0:data/<game>/perf.txt"
+    // FW: perf. Scene name written with the exit summary (override in the game; no RTTI needed). Empty = "exit".
+    virtual std::string PerfSceneLabel() const { return std::string(); }
+    // FW: timing. XNA 4 passes Draw the SUM of the steps run since the last draw (a slow frame = 2 steps -> Draw sees 2x);
+    // false (default) keeps the old behaviour (Draw sees one TargetElapsedTime). Fixed-step games with draw-side timers want true.
+    bool DrawElapsedIsSum = false;
+    void EnablePerf(const char* file) { Perf.enabled = true; PerfFile = file ? file : ""; }
+    // FW: pacing. Opt-in: EnablePacing() turns Perf on and lets Pacing (PacingGovernor) step the present interval 1 <-> 2 from the measured 1% low (default off = unchanged).
+    PacingGovernor Pacing;
+    bool PacingEnabled = false;
+    void EnablePacing(int maxInterval = 2) { Perf.enabled = true; PacingEnabled = true; Pacing.maxInterval = maxInterval; }
+
+protected:
+    virtual void Initialize();  // base initialises components, then LoadContent
+    virtual void LoadContent() {}
+    virtual void UnloadContent() {}
+    virtual void BeginRun() {}
+    virtual void EndRun() {}
+    virtual void Update(const GameTime& t);  // base updates enabled components by UpdateOrder
+    virtual bool BeginDraw() { return true; }
+    virtual void Draw(const GameTime& t);    // base draws visible drawable components by DrawOrder
+    virtual void EndDraw();                  // base: Backend::Present
+
+private:
+    void EnsureInitialized();
+private:
+    FixedStep step_;
+    GameTime time_;
+    bool initialized_ = false, exiting_ = false, contentLoaded_ = false;
+    uint64_t updates_ = 0, draws_ = 0;
+    bool focusLost_ = false;  // FW: suspend-resume
+    bool overlayBlocking_ = false, activeBeforeOverlay_ = true;  // FW: achievements (system overlay)
+};
+
+}  // namespace xna

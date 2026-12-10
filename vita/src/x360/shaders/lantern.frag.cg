@@ -1,0 +1,27 @@
+// lantern.fxo (Xenos ucode, docs/REF_360_shaders.md): lit-dirt colour with alpha = light. Placed lanterns: disc of
+// radius dist with a 0.01 rim, summed and capped at 0.4; the player's disc (radius size) adds on top, uncapped.
+// Drawn with alpha blending over the unlit dirt. lanterns[i] = (lanternPositions[i].xy, lanternDistances[i], 0)
+// packed by the game into 40 floats (the shim uploads them as float4[10]); dist <= 0 = off.
+float4 main(float2 vUv : TEXCOORD0, float2 vScreen : TEXCOORD1,
+            uniform sampler2D uTex, uniform float size, uniform float aspectRatio,
+            uniform float2 lanternPosition, uniform float4 lanterns[10]) : COLOR {
+    float4 lit = tex2D(uTex, vUv);
+    float ua = vScreen.x * aspectRatio;
+    float placed = 0.0;
+    for (int i = 0; i < 10; i++) {
+        float4 l = lanterns[i];
+        if (l.z > 0.0) {  // same result as the ucode's setp_gt; a branch on a uniform skips the work for off lanterns
+            float dy = l.y - vScreen.y;
+            float dx = l.x * aspectRatio - ua;
+            float len = sqrt(abs(dx * dx + dy * dy));
+            float f = min(max(1.0 - (len - l.z) * 100.0, 0.0) + placed, 0.4);
+            if (l.z + 0.01 > len) placed = f;
+        }
+    }
+    float py = lanternPosition.y - vScreen.y;
+    float px = lanternPosition.x * aspectRatio - ua;
+    float plen = sqrt(abs(px * px + py * py));
+    float light = placed;
+    if (size + 0.01 >= plen) light = max(1.0 - (plen - size) * 100.0, 0.0) + placed;
+    return float4(lit.x, lit.y, lit.z, saturate(light));
+}

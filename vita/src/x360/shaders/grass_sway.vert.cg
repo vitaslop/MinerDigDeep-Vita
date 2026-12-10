@@ -1,0 +1,9 @@
+// grass_sway.fxo vertex side for the K6 shim: plain sprite transform.
+void main(float2 aPos, float2 aUv, float4 aCol,
+          uniform float4 uXform,
+          out float4 vPos : POSITION, out float2 vUv : TEXCOORD0, out float4 vCol : COLOR) {
+    float2 ndc = aPos * uXform.xy + uXform.zw;
+    vPos = float4(ndc.x, ndc.y, 0.0, 1.0);
+    vUv = aUv;
+    vCol = aCol;
+}

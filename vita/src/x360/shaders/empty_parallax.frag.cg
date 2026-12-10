@@ -1,0 +1,17 @@
+// empty_parallax.fxo (Xenos ucode): float4(cave.rgb at local uv + offset, wrapped; sprite alpha at uv) * colour.
+// The sprite (empty tile or edge quadrant, unit 0) gives the shape; the colour is tiles/empty (unit 1 = XNA
+// Textures[1]) scrolled at parallax 0.93. texRect / texRect1 = (u0, v0, w, h) of the sprite / tiles/empty in
+// their atlas pages; unset (0) = standalone texture. Standalone + GL_REPEAT on unit 1 is exact.
+float4 main(float2 vUv : TEXCOORD0, float4 vCol : COLOR,
+            uniform sampler2D uTex, uniform sampler2D uTex1, uniform float2 offset,
+            uniform float4 texRect, uniform float4 texRect1) : COLOR {
+    float4 r = texRect;
+    if (r.z <= 0.0) r = float4(0.0, 0.0, 1.0, 1.0);
+    float4 r1 = texRect1;
+    if (r1.z <= 0.0) r1 = float4(0.0, 0.0, 1.0, 1.0);
+    float bu = (vUv.x - r.x) / r.z + offset.x;
+    float bv = (vUv.y - r.y) / r.w + offset.y;
+    float4 bg = tex2D(uTex1, float2(r1.x + frac(bu) * r1.z, r1.y + frac(bv) * r1.w));
+    float4 m = tex2D(uTex, vUv);
+    return float4(bg.x, bg.y, bg.z, m.w) * vCol;
+}

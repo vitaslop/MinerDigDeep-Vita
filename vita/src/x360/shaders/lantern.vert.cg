@@ -1,0 +1,10 @@
+// lantern.fxo vertex side for the K6 shim (aPos in target pixels, uXform maps them to NDC). vScreen = top-left-origin
+// screen uv, which the light math uses, so the lit render target may be sampled with any v orientation through vUv.
+void main(float2 aPos, float2 aUv, float4 aCol,
+          uniform float4 uXform,
+          out float4 vPos : POSITION, out float2 vUv : TEXCOORD0, out float2 vScreen : TEXCOORD1) {
+    float2 ndc = aPos * uXform.xy + uXform.zw;
+    vPos = float4(ndc.x, ndc.y, 0.0, 1.0);
+    vUv = aUv;
+    vScreen = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
