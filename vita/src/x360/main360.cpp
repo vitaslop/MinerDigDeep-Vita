@@ -290,7 +290,14 @@ public:
     void SetVibration(int i, float l, float r) override { if (rumble) b_->SetVibration(i, l, r); }
     xna::PadState PollPad(int index) override {
         if (index == 0 && autoplay) return autoPad;  // K20: the autoplay script's pad for this frame
-        if (index != 0 || !demo) return b_->PollPad(index);
+        if (index != 0 || !demo) {
+            xna::PadState p = b_->PollPad(index);
+            if (index == 0 && guideOn) {  // FW: the collection's Guide decides which of these presses the game sees
+                const xna::PadState g = xna::MapVitaPad(guideButtons, 128, 128, 128, 128);
+                p.A = g.A; p.B = g.B; p.X = g.X; p.Y = g.Y; p.Start = g.Start; p.Back = g.Back;
+            }
+            return p;
+        }
         int f = demoFrame;
         for (const DemoStep& s : kDemo) {
             if (f < s.frames) return xna::MapVitaPad(s.buttons, 128, 128, 128, 128);
@@ -300,7 +307,8 @@ public:
         logf_("demo script done");
         return b_->PollPad(index);
     }
-    bool demo = false, music = true, rumble = true, autoplay = false;
+    bool demo = false, music = true, rumble = true, autoplay = false, guideOn = false;
+    uint32_t guideButtons = 0;
     xna::PadState autoPad;
     int demoFrame = 0;
     unsigned batches = 0, quads = 0;
@@ -853,6 +861,7 @@ int main360(void) {
             break;
         }
         x360::AutoplayFrame apf;
+        backend.guideOn = mdd_guide::input(&backend.guideButtons);
         if (autoplayOn && contentOk) {
             apf = autoplay.begin(game);
             for (const std::string& l : apf.logs) logf_("x360 autoplay: %s (frame %llu)", l.c_str(), frame);

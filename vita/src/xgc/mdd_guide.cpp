@@ -176,14 +176,33 @@ void pause_loop() {
 }
 }  // namespace
 
+namespace {
+bool g_fed = false;   // input() already fed the Guide this frame
+void ensure_init() { static bool ready = (init(), true); (void)ready; }
+}  // namespace
+
 namespace mdd_guide {
+bool input(uint32_t* buttons) {
+    if (!mdd_xgc::in_collection()) return false;
+    ensure_init();
+    feed();
+    g_fed = true;
+    uint32_t b = guide_game_buttons();
+    SceCtrlData pad; memset(&pad, 0, sizeof pad); sceCtrlPeekBufferPositive(0, &pad, 1);
+    // L+R combos are the game's own: feed() hides their Start/Select from the Guide, so pass them straight through.
+    if (!guide_visible() && (pad.buttons & SCE_CTRL_LTRIGGER) && (pad.buttons & SCE_CTRL_RTRIGGER))
+        b |= pad.buttons & (SCE_CTRL_START | SCE_CTRL_SELECT);
+    *buttons = b;
+    return true;
+}
 int frame(unsigned long long* pausedUs) {
     *pausedUs = 0;
     if (!mdd_xgc::in_collection()) return NONE;   // standalone behaves exactly as before
-    static bool ready = (init(), true); (void)ready;
+    ensure_init();
     static int frames;
     if (g_test && ++frames == 600) guide_open(-1);
-    feed();
+    if (!g_fed) feed();
+    g_fed = false;
     if (guide_visible()) {
         const unsigned long long t = sceKernelGetProcessTimeWide();
         pause_loop();

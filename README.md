@@ -12,7 +12,7 @@ need your own copy of the game. Not affiliated with or endorsed by the game's de
 - About 30 MB free on `ux0:`.
 
 ## Install and play
-1. Install `MinerDigDeepVita-00.03.vpk` (from the Releases page) with VitaShell.
+1. Install `MinerDigDeepVita-00.04.vpk` (from the Releases page) with VitaShell.
 2. Copy `246447906ABC96AE73DA27729287EDBC1531E4A958` to `ux0:data/MinerDigDeepVita/` (create the folder). No renaming
    needed.
 3. Start the game. The first start converts your file on the Vita (about half a minute, progress bar shown; do not power

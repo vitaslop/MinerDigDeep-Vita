@@ -11,7 +11,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_TITLEID "MINE00001")
 set(VITA_APP_NAME "Miner Dig Deep")
-set(VITA_VERSION "00.03")
+set(VITA_VERSION "00.04")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall -mfpu=neon")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O2 -Wall -mfpu=neon -fno-exceptions -fno-rtti")
 # FW: keep build paths (user/drive names) out of __FILE__/assert strings and debug info

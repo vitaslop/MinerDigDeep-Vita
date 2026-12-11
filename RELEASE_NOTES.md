@@ -1,4 +1,4 @@
-# Miner Dig Deep for PS Vita 00.03
+# Miner Dig Deep for PS Vita 00.04
 
 Unofficial fan-made port. No game files included: copy your own Xbox 360 file
 `246447906ABC96AE73DA27729287EDBC1531E4A958` (no renaming needed) to `ux0:data/MinerDigDeepVita/`, install the VPK,
@@ -7,7 +7,10 @@ start. `libshacccg.suprx` is required. Full steps: README.md.
 The game logic was rewritten in C++ from the original game's decompiled code, and the game's written text is included in
 it. This is a derivative work made without the authors' permission; it will be taken down if they ask.
 
-## New since 00.02
+## New since 00.03
+- Inside a games collection, opening the Xbox Guide no longer also presses Start in the game. Nothing else changes for the standalone app.
+
+## New in 00.03
 - Help and options screens run at 60 fps (a help page dropped to 32).
 - A save that was cut off by a crash or power loss is now restored at the next start.
 - A damaged save loads its last good copy.

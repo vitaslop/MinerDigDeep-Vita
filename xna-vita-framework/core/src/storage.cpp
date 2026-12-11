@@ -259,20 +259,43 @@ bool StorageContainer::DeleteFile(const std::string& f) {
     return RemoveWithHelpers(p);
 }
 
+// '*' = any run of characters, '?' = exactly one.
+static bool Wildcard(const char* p, const char* s) {
+    const char* star = nullptr;
+    const char* resume = nullptr;
+    while (*s) {
+        if (*p == '*') { star = p++; resume = s; }
+        else if (*p == '?' || *p == *s) { ++p; ++s; }
+        else if (star) { p = star + 1; s = ++resume; }
+        else return false;
+    }
+    while (*p == '*') ++p;
+    return !*p;
+}
+
 std::vector<std::string> StorageContainer::GetFileNames(const std::string& pattern) const {
     WaitWrites();
     std::vector<std::string> out;
     if (!valid_) return out;
-    const std::string dir = root_ + "/" + dir_;
-    std::string suffix = pattern.size() > 1 && pattern[0] == '*' ? pattern.substr(1) : std::string();
-    bool all = pattern == "*" || pattern == "*.*";
+    // A folder part ("Maps\000001\header*", "Maps/") lists that folder; results keep it as a prefix, with '/'.
+    std::string pat = pattern, prefix, dir = root_ + "/" + dir_;
+    for (char& c : pat) if (c == '\\') c = '/';
+    const size_t cut = pat.find_last_of('/');
+    if (cut != std::string::npos) {
+        const std::string folder = pat.substr(0, cut);
+        if (!SafeName(folder)) return out;
+        dir += "/" + folder;
+        prefix = pat.substr(0, cut + 1);
+        pat.erase(0, cut + 1);
+        if (pat.empty()) pat = "*";
+    }
+    const bool all = pat == "*" || pat == "*.*";
     std::lock_guard<std::mutex> lk(g_swap);
     for (const std::string& n : ListFiles(dir))  // recover first: renaming during readdir is unspecified
         if (EndsWith(n, kBak)) Recover(dir + "/" + n.substr(0, n.size() - std::strlen(kBak)));
     for (const std::string& n : ListFiles(dir)) {
         if (EndsWith(n, kTmp) || EndsWith(n, kBak) || EndsWith(n, kOldTmp)) continue;  // helper files
-        bool match = all || (!suffix.empty() ? (n.size() >= suffix.size() && n.compare(n.size() - suffix.size(), suffix.size(), suffix) == 0) : n == pattern);
-        if (match) out.push_back(n);
+        if (all || Wildcard(pat.c_str(), n.c_str())) out.push_back(prefix + n);
     }
     std::sort(out.begin(), out.end());
     return out;
