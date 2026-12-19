@@ -12,7 +12,7 @@ public:
     void update(float dt) override {
         MenuBase::update(dt);
         const std::string& dir = game.config().saveDir;
-        if (!listed_) { slots_ = listSaveSlots(dir); listed_ = true; }
+        if (!listed_) { game.joinSave(); slots_ = listSaveSlots(dir); listed_ = true; }  // FW: never list (and repair) under a pending write
         if (failed_) {
             if (game.keyEnterHit || game.keyBHit || game.keyBackHit || game.keyEscapeHit) { failed_ = false; slots_ = listSaveSlots(dir); }
             return;

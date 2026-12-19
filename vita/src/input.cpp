@@ -1,5 +1,7 @@
 #include "input.h"
 #include <stdio.h>
+#include <string>
+#include "safe_file.h"
 // SCE_CTRL_* values are fixed by the Vita ABI; duplicated so this file builds on the host too.
 enum { C_SELECT = 0x1, C_START = 0x8, C_UP = 0x10, C_RIGHT = 0x20, C_DOWN = 0x40, C_LEFT = 0x80,
        C_L = 0x100, C_R = 0x200, C_TRI = 0x1000, C_CIRCLE = 0x2000, C_CROSS = 0x4000, C_SQUARE = 0x8000 };
@@ -39,26 +41,30 @@ const char* bindings_button_name(uint32_t m) {
     }
 }
 bool bindings_save(const Bindings& b, const char* path) {
-    FILE* f = fopen(path, "wb");
-    if (!f) return false;
-    for (int i = 0; i < ACT_COUNT; i++) fprintf(f, "act%d=%x\n", i, (unsigned)b.pad[i]);
-    return fclose(f) == 0;
+    std::string text;
+    char line[32];
+    for (int i = 0; i < ACT_COUNT; i++) {
+        snprintf(line, sizeof line, "act%d=%x\n", i, (unsigned)b.pad[i]);
+        text += line;
+    }
+    return safefile::replace(path, text);  // FW: the live file is never truncated in place
 }
 bool bindings_load(Bindings& b, const char* path) {
     bindings_default(b);
-    FILE* f = fopen(path, "rb");
-    if (!f) return false;
-    char line[64];
+    std::string text;
+    if (safefile::read(path, text) != safefile::OK) return false;
     bool haveInteract = false;
-    while (fgets(line, sizeof line, f)) {
+    for (size_t pos = 0, end = 0; pos < text.size(); pos = end) {
+        end = text.find('\n', pos);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::string line = text.substr(pos, end - pos);
         int i = -1; unsigned v = 0;
-        if (sscanf(line, "act%d=%x", &i, &v) == 2 && i >= 0 && i < ACT_COUNT && bindings_valid_button(v)) {
+        if (sscanf(line.c_str(), "act%d=%x", &i, &v) == 2 && i >= 0 && i < ACT_COUNT && bindings_valid_button(v)) {
             b.pad[i] = v;
             if (i == ACT_INTERACT) haveInteract = true;
         }
     }
     if (!haveInteract) b.pad[ACT_INTERACT] = b.pad[ACT_DIG];   // H6: older files drove interact with the dig binding
-    fclose(f);
     return true;
 }
 

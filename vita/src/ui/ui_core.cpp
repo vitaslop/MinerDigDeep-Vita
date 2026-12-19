@@ -588,6 +588,8 @@ void Ui::draw_screen(DrawList& out, Screen* s) {
         clipOf[i] = (int)out.clips.size() - 1;
     }
     int outline = assets.find_sprite("GUI selection outline");
+    bool outlineLate = false;
+    int outlineClip = -1;
     for (size_t i = 0; i < s->w.size(); i++) {
         const Widget& wd = s->w[i];
         if (!wd.visible) continue;
@@ -646,7 +648,7 @@ void Ui::draw_screen(DrawList& out, Screen* s) {
         }
         if ((int)i == s->focus && wd.selectable) {
             if (s->outlineSpeed > 0) {   // GAME: H9e the five screens with a UISelectionOutline: gliding, pulsing blue
-                if (s->outlineOn) draw_sprite(out, outline, s->outline, outline_colour(clock_), 6.0f, clip);
+                if (s->outlineOn) { outlineLate = true; outlineClip = clip; }  // M2B: drawn after every widget, never covered
             } else if (wd.sprite < 0 || wd.kind != WK_BUTTON || !wd.focusTint || flat) {
                 // FW: no outline on this screen and no background to darken: the old white frame keeps the focus visible
                 const float m = 3.0f;
@@ -654,6 +656,13 @@ void Ui::draw_screen(DrawList& out, Screen* s) {
             }
         }
     }
+    if (outlineLate && outlineClip >= 0) {   // M2B: the outline sprite extends past its item, so give it a clip 6 units wider than the list view
+        Rect c = out.clips[outlineClip];
+        const float m = 6.0f * k;
+        out.clips.push_back(Rect(c.x - m, c.y - m, c.w + 2 * m, c.h + 2 * m));
+        outlineClip = (int)out.clips.size() - 1;
+    }
+    if (outlineLate) draw_sprite(out, outline, s->outline, outline_colour(clock_), 6.0f, outlineClip);
 }
 
 void Ui::draw(DrawList& out) {

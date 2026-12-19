@@ -11,7 +11,7 @@ include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
 set(VITA_TITLEID "MINE00001")
 set(VITA_APP_NAME "Miner Dig Deep")
-set(VITA_VERSION "00.04")
+set(VITA_VERSION "00.84")
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall -mfpu=neon")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -O2 -Wall -mfpu=neon -fno-exceptions -fno-rtti")
 # FW: keep build paths (user/drive names) out of __FILE__/assert strings and debug info
@@ -93,7 +93,7 @@ target_link_libraries(${PROJECT_NAME}
   xna_core vitaGL vitashark SceShaccCgExt taihen_stub mathneon
   SceGxm_stub SceDisplay_stub SceCtrl_stub SceTouch_stub SceAppMgr_stub SceAppUtil_stub ScePower_stub SceCommonDialog_stub
   SceSysmodule_stub SceShaccCg_stub SceKernelDmacMgr_stub SceRtc_stub
-  vorbisfile vorbis ogg SceAudio_stub xma png16 z m)
+  vorbisfile vorbis ogg SceAudio_stub xma png16 z m pthread)  # pthread: std::thread in xna_core content.cpp
 
 vita_create_self(eboot.bin ${PROJECT_NAME} UNSAFE)
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} eboot.bin

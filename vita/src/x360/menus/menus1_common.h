@@ -26,6 +26,7 @@ struct Options {
     std::string glyphStyle;         // K12 button symbols, key glyph_style: "vita" / "xbox" (original); "" = not set (Vita)
     int musicVolume = 100;          // K25 percent of the original music level, 0..200 step 10 (key music_volume)
     int sfxVolume = 100;            // K25 percent of the original sound-effect level, 0..100 step 10 (key sfx_volume)
+    bool treeSeeThrough = true;     // K27 front trees see-through near the tent / shop (key tree_see_through; false = original)
     // L1k: the game version is no longer an options key; it lives in game_version.cfg (gameVersionPath()).
 };
 // GAME: L1k selector file shared by both versions (game_select.h); default "ux0:data/MinerDigDeepVita/game_version.cfg".
@@ -38,7 +39,7 @@ void setOptionsPath(const std::string& path);
 const std::string& optionsPath();
 bool loadOptions(Options* o);                 // false = no file (defaults kept)
 bool saveOptions(const Options& o);           // temp file + rename, makes the parent folder
-void applyOptions(Minor& game);               // load the file into game.borderVisibleFix + glyph style + volumes (once after Minor exists)
+void applyOptions(Minor& game);               // load the file into game (view area, trees, glyph style) + volumes (once after Minor exists)
 
 // One 360 menu stick step: the C# "menuChange += dt * 10 * stick.Y" with the 0.01 dead zone (0 when idle).
 inline float stickRepeat(float menuChange, float deltaTime) {

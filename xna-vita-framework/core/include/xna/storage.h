@@ -79,6 +79,8 @@ public:
     static bool AsyncWrites();
     static void FlushPending();
     static int AsyncFailures();
+    // FW: FW-SAVE-FSYNC: full path of the newest failed background write ("" = none so far). Any thread; poll with AsyncFailures().
+    static std::string AsyncLastFailedPath();
 private:
     static std::string root_;
 };

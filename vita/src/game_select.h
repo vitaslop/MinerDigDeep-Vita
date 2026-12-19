@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "safe_file.h"
 
 namespace game_select {
 
@@ -21,52 +22,42 @@ static const char kPc[] = "pc";
 static const char kX360[] = "x360";
 
 inline bool file_present(const char* path) {
-    FILE* f = fopen(path, "rb");
-    if (f) fclose(f);
-    return f != nullptr;
+    return safefile::present(path) || safefile::present(std::string(path) + ".new");
 }
 
 // FW: value of one key in a key=value file ("" = no file or no key; the last line wins).
 inline std::string read_key(const char* path, const char* key) {
-    std::string v;
-    FILE* f = fopen(path, "rb");
-    if (!f) return v;
-    char line[256];
+    std::string v, text;
+    if (safefile::read(path, text) != safefile::OK) return v;
     const size_t n = strlen(key);
-    while (fgets(line, sizeof line, f)) {
-        if (strncmp(line, key, n) != 0) continue;
-        v = line + n;
+    for (size_t pos = 0, end = 0; pos < text.size(); pos = end) {
+        end = text.find('\n', pos);
+        end = end == std::string::npos ? text.size() : end + 1;
+        if (end - pos < n || text.compare(pos, n, key) != 0) continue;
+        v = text.substr(pos + n, end - pos - n);
         while (!v.empty() && (v.back() == '\n' || v.back() == '\r' || v.back() == ' ')) v.pop_back();
     }
-    fclose(f);
     return v;
 }
 
-// FW: rewrite one key of a key=value file, keeping every other line; value nullptr = drop the key (temp file +
-// rename; the folder must exist).
+// FW: rewrite one key of a key=value file, keeping every other line; value nullptr = drop the key (safefile
+// replace; the folder must exist). A file that cannot be read is left alone.
 inline bool write_key(const char* path, const char* key, const char* value) {
-    std::string keep;
+    std::string keep, text;
     const size_t n = strlen(key);
-    if (FILE* f = fopen(path, "rb")) {
-        char line[256];
-        while (fgets(line, sizeof line, f))
-            if (strncmp(line, key, n) != 0) keep += line;
-        fclose(f);
-        if (!keep.empty() && keep[keep.size() - 1] != '\n') keep += '\n';
+    if (safefile::read(path, text) == safefile::FAILED) return false;
+    for (size_t pos = 0, end = 0; pos < text.size(); pos = end) {
+        end = text.find('\n', pos);
+        end = end == std::string::npos ? text.size() : end + 1;
+        if (end - pos < n || text.compare(pos, n, key) != 0) keep += text.substr(pos, end - pos);
     }
+    if (!keep.empty() && keep[keep.size() - 1] != '\n') keep += '\n';
     if (value) {
         keep += key;
         keep += value;
         keep += '\n';
     }
-    std::string tmp = std::string(path) + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return false;
-    bool ok = fwrite(keep.data(), 1, keep.size(), f) == keep.size();
-    ok = (fclose(f) == 0) && ok;
-    if (!ok) { remove(tmp.c_str()); return false; }
-    remove(path);  // rename onto an existing file fails on some libcs
-    return rename(tmp.c_str(), path) == 0;
+    return safefile::replace(path, keep);
 }
 
 // L1i names, kept for the tests and the legacy 360/options key.

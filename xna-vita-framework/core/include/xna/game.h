@@ -125,7 +125,13 @@ public:
     // FW: timing. XNA 4 passes Draw the SUM of the steps run since the last draw (a slow frame = 2 steps -> Draw sees 2x);
     // false (default) keeps the old behaviour (Draw sees one TargetElapsedTime). Fixed-step games with draw-side timers want true.
     bool DrawElapsedIsSum = false;
+    // FW: perf. Optional sink (default null = old behaviour): Run() calls it at exit with "[run] clean=1 <Summary>" (clean=1 only when
+    // PerfCleanRun is true, i.e. the game ran with no debug logging) so a device log carries p99/worst. Needs EnablePerf. Vita: set to xna::vita::Log.
+    void (*PerfLogSink)(const char* line) = nullptr;
+    bool PerfCleanRun = false;
     void EnablePerf(const char* file) { Perf.enabled = true; PerfFile = file ? file : ""; }
+    // FW: K041. true: a frame interval holding a Backend::TakeStallMicros stall is not recorded by Perf (default false = old).
+    bool PerfSkipStalls = false;
     // FW: pacing. Opt-in: EnablePacing() turns Perf on and lets Pacing (PacingGovernor) step the present interval 1 <-> 2 from the measured 1% low (default off = unchanged).
     PacingGovernor Pacing;
     bool PacingEnabled = false;
@@ -149,6 +155,7 @@ private:
     GameTime time_;
     bool initialized_ = false, exiting_ = false, contentLoaded_ = false;
     uint64_t updates_ = 0, draws_ = 0;
+    uint64_t stallCarry_ = 0;  // FW: K041. stall taken after a frame, still to come off the next elapsed time
     bool focusLost_ = false;  // FW: suspend-resume
     bool overlayBlocking_ = false, activeBeforeOverlay_ = true;  // FW: achievements (system overlay)
 };

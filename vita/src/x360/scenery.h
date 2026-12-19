@@ -15,23 +15,28 @@ enum SceneryType {
     ST_Count
 };
 
-// GAME: K27 tree reveal circle (always on, user 2026-11-27; replaces K26's per-sprite fade option). Near the tent or
-// the shop, FRONT trees are transparent inside a fixed-size circle around the player (per pixel, the tree_reveal
-// effect); background trees stay opaque and draw behind the buildings. Render only: no rnd, no save bytes, no logic.
+// GAME: K27 tree reveal circle (user 2026-11-27; Options "See-through trees", Off = original). Near the tent or the
+// shop, FRONT trees get partly transparent in a fixed-size circle around the player, most at the centre, never fully,
+// and only within a radius of the building (user 12-11; per pixel, the tree_reveal effect); background trees stay
+// opaque and draw behind the buildings. Render only.
 struct TreeFade {
     bool on = false;          // this frame: the player is near a building (set by Minor::drawGame; false = original)
     float strength = 0.0f;    // 0..1 alpha of the reveal (never the size), ramps over kTriggerBand outside kTrigger
     xna::Vector2 center;      // player centre in screen coords (logic px, before the view matrix)
     xna::Effect* effect = nullptr;  // tree_reveal (nullptr: not compiled -> front trees draw as the original)
+    // Tent / shop circles (centre x, y, radius, soft edge; screen logic px): nothing is see-through outside them.
+    float clip[2][4] = {{0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}};
 };
 namespace treefade {
-// Radius (logic px, fixed; user playtest): the player (36 px tall: collision box and still/run frames) plus one player
-// height above the head, then +50% (user): clear to 72 px from the player centre, then a visible 26 px smoothstep ramp to
-// opaque (user playtest: a transition, not a rim), so the circle ends at 98 (x360_minor k27 checks).
+// Radius (logic px, fixed; user playtest). User 12-13: the inner half of the radius is completely clear (player and their
+// surroundings fully visible); the smoothstep fade only blends the transparency away between r/2 and r.
 const float kRadius = 98.0f;
-const float kEdge = 26.0f;         // smoothstep ramp inside kRadius (logic px; ~17 screen px at view 2/3)
+const float kEdge = kRadius * 0.5f; // inner half (r/2) fully clear, smoothstep fade from r/2 out to r (user 12-13)
+const float kMaxClear = 1.0f;     // fully clear at the centre: the player and what is around them are seen as if there were no tree
 const float kTrigger = 240.0f;     // the player within this distance of the tent / shop drawing ...
 const float kTriggerBand = 240.0f; // ... fading the reveal in over this band (alpha only)
+const float kClipMargin = 32.0f;   // building circle: half the drawing's diagonal plus this ...
+const float kClipEdge = 32.0f;     // ... with this soft edge inside it
 float smooth(float e0, float e1, float x);                       // smoothstep, 0 below e0, 1 above e1
 float distToRect(xna::Vector2 p, float x, float y, float w, float h);  // 0 inside
 // The shader's per-pixel factor on the tree alpha: 1 - strength * (1 - smooth(r - edge, r, |p - c|)) (all target px).

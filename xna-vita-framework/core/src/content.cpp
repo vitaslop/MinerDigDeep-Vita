@@ -3,6 +3,7 @@
 #include <cctype>
 #include <cstdio>
 #include <xna/json_mini.h>
+#include "content_preload.h"
 #include "lz4_block.h"
 
 namespace xna {
@@ -80,6 +81,30 @@ ContentManager::ContentManager(const std::string& root) : root_(root) {
     ok_ = true;
 }
 
+// FW: precompressed DXT, 20-byte header (see docs/DXT_TEXTURES.md)
+void detail::ReadDxt(const std::string& path, Prepared* p) {
+    std::string raw;
+    if (!readFile(path, &raw) || raw.size() <= 20) return;
+    const uint8_t* b = (const uint8_t*)raw.data();
+    auto u32 = [&](int o) { return (uint32_t)b[o] | ((uint32_t)b[o + 1] << 8) | ((uint32_t)b[o + 2] << 16) | ((uint32_t)b[o + 3] << 24); };
+    if (u32(0) == 0x54584458u) {  // "XDXT"
+        p->blocks.assign(b + 20, b + raw.size());
+    } else if (u32(0) == 0x4C584458u && raw.size() > 24) {  // "XDXL": u32 raw size, then one LZ4 block
+        const uint32_t size = u32(20);
+        if (size > 0 && size <= (32u << 20)) {  // larger than any 4096x4096 DXT5 chain: corrupt
+            p->blocks.resize(size);
+            if (!detail::Lz4DecodeBlock(b + 24, raw.size() - 24, p->blocks.data(), size)) p->blocks.clear();
+        }
+    }
+    p->dw = (int)u32(4); p->dh = (int)u32(8); p->fmt = (int)u32(12); p->mips = (int)u32(16);
+}
+
+void detail::DecodeFile(Backend* be, const std::string& path, Prepared* p) {
+    if (!be->DecodeImage(path, &p->w, &p->h, &p->px)) { p->px.clear(); return; }
+    p->opaque = p->w > 0 && p->h > 0;  // same scan as Texture2D(w, h, rgba)
+    for (size_t i = 3, n = (size_t)p->w * p->h * 4; i < n && p->opaque; i += 4) p->opaque = p->px[i] == 255;
+}
+
 ContentManager::~ContentManager() {}
 
 bool ContentManager::Exists(const std::string& path) const { return entries_.count(Normalize(path)) != 0; }
@@ -104,39 +129,20 @@ Texture2D* ContentManager::LoadTexture(const std::string& path) {
     if (c != textures_.end()) return c->second.get();
     const Entry* e = find(path, "texture");
     if (!e) return nullptr;
-    int w = 0, h = 0;
-    std::vector<uint8_t> px;
+    detail::Prepared p;
+    const bool preloaded = preload_ && preload_->take(key, &p);
     std::unique_ptr<Texture2D> t;
-    if (!e->dxt.empty()) {  // FW: precompressed DXT, 20-byte header (see docs/DXT_TEXTURES.md); falls back to e->file when unsupported
-        std::string raw;
-        if (readFile(root_ + e->dxt, &raw) && raw.size() > 20) {
-            const uint8_t* b = (const uint8_t*)raw.data();
-            auto u32 = [&](int o) { return (uint32_t)b[o] | ((uint32_t)b[o + 1] << 8) | ((uint32_t)b[o + 2] << 16) | ((uint32_t)b[o + 3] << 24); };
-            const uint8_t* blocks = nullptr;
-            size_t bytes = 0;
-            std::vector<uint8_t> unpacked;
-            if (u32(0) == 0x54584458u) {  // "XDXT"
-                blocks = b + 20;
-                bytes = raw.size() - 20;
-            } else if (u32(0) == 0x4C584458u && raw.size() > 24) {  // "XDXL": u32 raw size, then one LZ4 block
-                const uint32_t size = u32(20);
-                if (size > 0 && size <= (32u << 20)) {  // larger than any 4096x4096 DXT5 chain: corrupt
-                    unpacked.resize(size);
-                    if (detail::Lz4DecodeBlock(b + 24, raw.size() - 24, unpacked.data(), size)) {
-                        blocks = unpacked.data();
-                        bytes = size;
-                    }
-                }
-            }
-            if (blocks) {
-                std::unique_ptr<Texture2D> c(new Texture2D((int)u32(4), (int)u32(8), (int)u32(12), blocks, bytes, (int)u32(16)));
-                if (c->Handle()) { Texture2D* r = c.get(); textures_[key] = std::move(c); return r; }
-            }
+    if (!e->dxt.empty()) {  // FW: precompressed DXT; falls back to e->file when unsupported
+        if (!preloaded) detail::ReadDxt(root_ + e->dxt, &p);
+        if (!p.blocks.empty()) {
+            std::unique_ptr<Texture2D> c(new Texture2D(p.dw, p.dh, p.fmt, p.blocks.data(), p.blocks.size(), p.mips));
+            if (c->Handle()) { Texture2D* r = c.get(); textures_[key] = std::move(c); return r; }
         }
         if (e->file.empty()) { error_ = "cannot load dxt " + root_ + e->dxt; return nullptr; }
     }
-    if (GetBackend()->DecodeImage(root_ + e->file, &w, &h, &px)) {
-        t.reset(new Texture2D(w, h, &px[0]));
+    if (p.px.empty()) detail::DecodeFile(GetBackend(), root_ + e->file, &p);
+    if (!p.px.empty()) {
+        t.reset(new Texture2D(p.w, p.h, p.px.data(), p.opaque));
     } else if (GetBackend()->IsHeadless() && e->w > 0 && e->h > 0) {
         t.reset(new Texture2D(e->w, e->h, nullptr));  // host tests: size from the manifest, no pixels
     } else {

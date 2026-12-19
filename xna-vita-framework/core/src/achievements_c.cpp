@@ -3,10 +3,12 @@
 #include <xna/achievements.h>
 #include <xna/achievements_port.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -19,11 +21,16 @@ struct Font { int line; const Glyph* glyphs; int count; };
 const float kLife = 5.0f, kFade = 0.25f;
 const int kW = 460, kH = 66;
 
+// FW: achievements. The next popup is drawn on a worker: atlas, px, width and serial are its own until Join().
 struct Popup {
     std::vector<unsigned char> atlas, px;
     float age = 0;
-    bool showing = false;
+    bool showing = false, pending = false;
     int width = 0, serial = 0;
+    std::thread worker;
+    std::atomic<bool> ready{false};
+    void Join() { if (worker.joinable()) worker.join(); }
+    ~Popup() { Join(); }  // exit without xna_ach_close
 } g;
 
 void LoadAtlas() {
@@ -110,7 +117,8 @@ extern "C" {
 
 int xna_ach_open(const xna_ach_setup* s) {
     using xna::Achievements;
-    g.showing = false;
+    g.Join();
+    g.showing = g.pending = false;
     if (!s || !s->title_id) return 0;
     const bool test = s->test || s->test_reset;
     xna::AchievementConfig c;
@@ -131,6 +139,7 @@ int xna_ach_open(const xna_ach_setup* s) {
         if (s->log) s->log(("achievements: off (" + Achievements::LastError() + ")").c_str());
         return 0;
     }
+    LoadAtlas();  // here, not at the first unlock (512x512, held until close)
     if (s->test_reset) Achievements::ResetEarned();
     Achievements::WriteDashboardFiles();
     if (s->log) {
@@ -141,7 +150,13 @@ int xna_ach_open(const xna_ach_setup* s) {
     return 1;
 }
 
-void xna_ach_close(void) { xna::Achievements::Shutdown(); g.showing = false; }
+void xna_ach_close(void) {
+    g.Join();
+    g.showing = g.pending = false;
+    std::vector<unsigned char>().swap(g.atlas);
+    std::vector<unsigned char>().swap(g.px);
+    xna::Achievements::Shutdown();
+}
 int xna_ach_unlock(const char* k) { return k && xna::Achievements::Unlock(k); }
 int xna_ach_is_unlocked(const char* k) { return k && xna::Achievements::IsUnlocked(k); }
 int xna_ach_add_progress(const char* k, int n) { return k && xna::Achievements::AddProgress(k, n); }
@@ -175,8 +190,17 @@ const unsigned char* xna_ach_popup(float dt, int* w, int* h, int* x, int* y, flo
     xna::Achievements::Update();
     if (g.showing && (g.age += dt) >= kLife) g.showing = false;
     xna::Achievement a;
-    if (!g.showing && xna::Achievements::PopUnlocked(&a)) {
-        Render(a);
+    if (!g.showing && !g.pending && xna::Achievements::PopUnlocked(&a)) {
+        g.Join();
+        g.ready = false;
+        g.pending = true;
+        g.worker = std::thread([a] {
+            Render(a);
+            g.ready = true;
+        });
+    } else if (g.pending && g.ready) {
+        g.Join();
+        g.pending = false;
         g.age = 0;
         g.showing = true;
     }

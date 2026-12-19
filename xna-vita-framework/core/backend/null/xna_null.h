@@ -22,6 +22,7 @@ struct DrawRecord {
 struct OpRecord {
     int kind = 0; uint32_t target = 0; int x = 0, y = 0, w = -1, h = -1; int draw = -1;
     Color color;  // K23: the clear colour
+    bool depth = false;  // FW: FW-RT-DEPTH: the clear also reset the target's depth/stencil
 };
 
 struct SfxRecord { std::string name; float vol, pitch, pan; bool loop; uint32_t voice; };
@@ -63,11 +64,29 @@ public:
     uint32_t CreateRenderTarget(int w, int h, uint32_t* tex) override {
         texSize[nextTex_] = std::make_pair(w, h);
         targetSize[nextTarget_] = std::make_pair(w, h);
+        {   // FW: native clamp (user 12-18): mirrors the Vita backend's uniform clamp; internal GL size only, targetSize stays the requested size
+            int gw = w, gh = h;
+            if (w > 960 || h > 544) {
+                const double sc = (960.0 / w < 544.0 / h) ? 960.0 / w : 544.0 / h;
+                gw = (int)(w * sc + 0.5); gh = (int)(h * sc + 0.5);
+                if (gw < 1) gw = 1;
+                if (gh < 1) gh = 1;
+            }
+            targetGlSize[nextTarget_] = std::make_pair(gw, gh);
+        }
         targetOfTex[nextTex_] = nextTarget_;
         *tex = nextTex_++;
         return nextTarget_++;
     }
-    void DestroyRenderTarget(uint32_t) override {}
+    std::map<uint32_t, std::pair<int, int> > targetGlSize;   // FW: native clamp (user 12-18): backend-internal size per target
+    void DestroyRenderTarget(uint32_t h) override { targetDepth.erase(h); }
+    bool failDepth = false;                        // FW: FW-RT-DEPTH tests: the attach fails
+    std::map<uint32_t, DepthFormat> targetDepth;   // live targets with a depth buffer
+    bool AttachRenderTargetDepth(uint32_t target, DepthFormat format) override {
+        if (failDepth || format == DepthFormat::None || !targetSize.count(target)) return false;
+        targetDepth[target] = format;
+        return true;
+    }
     uint32_t CreateEffect(const std::string&, const std::string&, const std::string&) override { return nextFx_++; }
     void DestroyEffect(uint32_t) override {}
     void Clear(uint32_t target, Color c) override {
@@ -76,6 +95,7 @@ public:
         OpRecord o;
         o.target = target;
         o.color = c;
+        o.depth = targetDepth.count(target) != 0;
         ops.push_back(o);
     }
     void ClearRect(uint32_t target, Color c, int x, int y, int w, int h) override {
@@ -83,9 +103,14 @@ public:
         lastClear = c;
         OpRecord o;
         o.target = target; o.x = x; o.y = y; o.w = w; o.h = h;
+        o.depth = targetDepth.count(target) != 0;
         o.color = c;
         ops.push_back(o);
     }
+    // FW: FW-SCISSOR-RECT: records every SetScissor call (state + number of draws made before it).
+    struct ScissorRecord { bool on; int x, y, w, h; size_t drawsBefore; };
+    std::vector<ScissorRecord> scissors;
+    void SetScissor(bool on, int x, int y, int w, int h) override { ScissorRecord s = {on, x, y, w, h, draws.size()}; scissors.push_back(s); }
     void DrawBatch(const BatchInfo& info, const Vertex* quads, int quadCount) override;
     int BackBufferWidth() const override { return 960; }
     int BackBufferHeight() const override { return 544; }

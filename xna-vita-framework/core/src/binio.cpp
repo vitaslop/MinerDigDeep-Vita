@@ -81,16 +81,20 @@ bool ReadWholeFile(const char* path, std::vector<uint8_t>& out) {
         if (sz > 0 && fseek(f, 0, SEEK_SET) == 0) {
             out.resize((size_t)sz);
             out.resize(fread(out.data(), 1, (size_t)sz, f));
+            const bool whole = out.size() == (size_t)sz;  // a short read is a failed read, not a short file
             fclose(f);
-            return true;
+            if (!whole) out.clear();
+            return whole;
         }
         fseek(f, 0, SEEK_SET);
     }
     uint8_t buf[65536];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);
+    const bool whole = !ferror(f);
     fclose(f);
-    return true;
+    if (!whole) out.clear();
+    return whole;
 }
 
 }  // namespace xna

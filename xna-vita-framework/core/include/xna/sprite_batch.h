@@ -71,6 +71,7 @@ private:
     uint32_t seq_ = 0;
     std::vector<Item> items_;
     std::vector<Vertex> run_;
+    std::vector<uint32_t> idx_;   // FW: flush sorts these indices, not the 96-byte Items
 };
 
 }  // namespace xna

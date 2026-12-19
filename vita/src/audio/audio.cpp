@@ -426,6 +426,11 @@ static uint32_t play_sfx(const char* name, float vol, float pitch, float pan, in
   if (!g_ready) return 0;
   int i = find_entry(name);
   if (i < 0) return 0;
+  {
+    // Why: lets a Vita log prove which sfx played (audio parity steps s2-s4); capped so drilling cannot flood the log.
+    static int s_logged = 0;
+    if (s_logged < 400) { s_logged++; LOG("audio: sfx_play %s vol=%.2f%s", g_entries[i].stem, (double)vol, loop ? " loop" : ""); }
+  }
   if (!__atomic_load_n(&g_entries[i].loaded, __ATOMIC_ACQUIRE) && !__atomic_load_n(&g_entries[i].failed, __ATOMIC_ACQUIRE)) {
     // not preloaded yet: decoded here on the caller, or waited for the background preloader (logged with the cost)
     g_cnt.lazyClipLoads++;
@@ -474,6 +479,7 @@ void audio_set_sfx_pan_enabled(int on) {
   unlock();
 }
 void audio_stop_sfx(uint32_t v) {
+  { static int s_stops = 0; if (s_stops < 200) { s_stops++; LOG("audio: sfx_stop voice=%u", (unsigned)v); } }
   lock();
   mix_voice_stop(&g_mix, v);
   unlock();

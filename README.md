@@ -51,7 +51,7 @@ With only the PC files installed, the Start button opens the PC version too.
 - Surface area: short stretches at about 50 fps instead of 60.
 - Saving and loading pause the game for up to half a second.
 - Music: it can slow down or loop wrongly after going down into the mine (reported, not yet fixed).
-- Lantern light also darkens the big tree on the surface (reported, not yet fixed).
+- The see-through patch in the trees near the tent and shop is not the lantern: it is a port addition so you can see the miner and the building. In 00.04 and older it cannot be turned off.
 - The PC version does not match the original in every detail.
 
 ## Saves

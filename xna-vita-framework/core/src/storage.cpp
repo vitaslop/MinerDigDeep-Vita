@@ -1,5 +1,12 @@
 // FW: storage. See xna/storage.h.
 #include <xna/storage.h>
+// FW: BME2-SAVE-STACK: weak, so a game that links storage.o without pthread still links (see content_preload.h)
+#include <pthread.h>
+#pragma weak pthread_create
+#pragma weak pthread_join
+#pragma weak pthread_attr_init
+#pragma weak pthread_attr_setstacksize
+#pragma weak pthread_attr_destroy
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -80,6 +87,9 @@ static bool AtomicWrite(const std::string& path, const uint8_t* data, size_t n) 
     if (Killed(1)) { std::fclose(f); return false; }
     bool ok = n == 0 || std::fwrite(data, 1, n, f) == n;
     ok = (std::fflush(f) == 0) && ok;
+#ifndef _WIN32
+    ok = ok && fsync(fileno(f)) == 0;  // data on the card before the rename replaces the old file
+#endif
     ok = (std::fclose(f) == 0) && ok;
     if (!ok) { std::remove(tmp.c_str()); return false; }
     if (Killed(2)) return false;
@@ -134,10 +144,12 @@ struct AsyncWriter {
     std::mutex m;
     std::condition_variable cv, idle;
     std::deque<AsyncJob> q;
-    std::thread th;
-    bool busy = false, quit = false;
+    std::thread th;  // only used when the pthread calls are not linked
+    pthread_t pth;
+    bool pthOn = false, busy = false, quit = false;
     std::atomic<int> pending{0};
     std::atomic<int> failures{0};
+    std::string lastFailed;  // FW: FW-SAVE-FSYNC: guarded by m
     std::atomic<bool> on{false};
     void run() {
         std::unique_lock<std::mutex> lk(m);
@@ -146,15 +158,27 @@ struct AsyncWriter {
             if (q.empty()) return;
             AsyncJob j = std::move(q.front()); q.pop_front(); busy = true;
             lk.unlock();
-            if (!AtomicWrite(j.path, j.data.data(), j.data.size())) failures++;
+            const bool ok = AtomicWrite(j.path, j.data.data(), j.data.size());
             lk.lock();
+            if (!ok) { lastFailed = j.path; failures++; }  // FW: FW-SAVE-FSYNC: path first, so a seen count has its path
             busy = false; pending--;
             if (q.empty()) idle.notify_all();
         }
     }
+    static void* entry(void* p) { static_cast<AsyncWriter*>(p)->run(); return nullptr; }
+    void start() {  // 256 KB stack; std::thread gets 32 KB on the Vita
+        if (pthread_create && pthread_join && pthread_attr_init && pthread_attr_setstacksize && pthread_attr_destroy) {
+            pthread_attr_t a;
+            pthread_attr_init(&a);
+            pthread_attr_setstacksize(&a, 256 * 1024);
+            pthOn = pthread_create(&pth, &a, &entry, this) == 0;
+            pthread_attr_destroy(&a);
+        }
+        if (!pthOn) th = std::thread([this] { run(); });
+    }
     void push(const std::string& path, const uint8_t* d, size_t n) {
         std::lock_guard<std::mutex> lk(m);
-        if (!th.joinable()) th = std::thread([this] { run(); });
+        if (!pthOn && !th.joinable()) start();
         q.push_back(AsyncJob{path, std::vector<uint8_t>(d, d + n)});
         pending++;
         cv.notify_one();
@@ -167,6 +191,7 @@ struct AsyncWriter {
     ~AsyncWriter() {
         { std::lock_guard<std::mutex> lk(m); quit = true; }
         cv.notify_all();
+        if (pthOn) pthread_join(pth, nullptr);
         if (th.joinable()) th.join();
     }
 };
@@ -362,6 +387,11 @@ void StorageDevice::SetAsyncWrites(bool on) { if (!on) WaitWrites(); AW().on = o
 bool StorageDevice::AsyncWrites() { return AW().on.load(); }
 void StorageDevice::FlushPending() { WaitWrites(); }
 int StorageDevice::AsyncFailures() { return AW().failures.load(); }
+std::string StorageDevice::AsyncLastFailedPath() {  // FW: FW-SAVE-FSYNC
+    AsyncWriter& w = AW();
+    std::lock_guard<std::mutex> lk(w.m);
+    return w.lastFailed;
+}
 
 bool StorageDevice::DeleteContainer(const std::string& name) {
     WaitWrites();

@@ -21,6 +21,7 @@ struct Frame {
     bool touch = false;     // L2t scripted front touch
     int tx = 0, ty = 0;
     std::vector<std::string> logs, shots;
+    int giveRes = 0;        // `giveres N`: add N of every resource kind (long inventory list for scroll shots)
 };
 
 class Script {
@@ -39,6 +40,8 @@ public:
                 s.arg = a == std::string::npos ? "" : s.arg.substr(a);
                 while (!s.arg.empty() && (s.arg.back() == '\r' || s.arg.back() == ' ')) s.arg.pop_back();
                 if (w == "shot") for (auto& c : s.arg) if (!isalnum((unsigned char)c) && c != '_' && c != '-') c = '_';
+            } else if (w == "giveres") {
+                s.cmd = w; s.frames = 1; if (!(ls >> s.frames) || s.frames < 1) s.frames = 1;
             } else if (w == "quit") { s.cmd = w;
             } else if (w == "repeat") {
                 int n = 0; if (!(ls >> n) || n < 1) return fail(err, ln, "repeat needs n >= 1");
@@ -75,6 +78,7 @@ public:
             Step& s = steps_[idx_];
             if (s.cmd == "log") { f.logs.push_back(s.arg); idx_++; }
             else if (s.cmd == "shot") { f.shots.push_back(s.arg); idx_++; }
+            else if (s.cmd == "giveres") { f.giveRes = s.frames; idx_++; }
             else if (s.cmd == "quit") { f.quit = true; f.scripted = true; ended_ = true; return f; }
             else if (s.cmd == "repeat") { counts_[idx_] = s.frames; idx_++; }
             else if (s.cmd == "end") {

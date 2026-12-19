@@ -5,6 +5,8 @@ namespace xna {
 
 static uint32_t g_nextTexId = 1;
 RenderTarget2D* GraphicsDevice::current_ = nullptr;
+bool GraphicsDevice::scissorOn_ = false;  // FW: FW-SCISSOR-RECT
+Rectangle GraphicsDevice::scissorRect_;
 
 void Texture2D::assignId() { id_ = g_nextTexId++; }
 
@@ -21,6 +23,11 @@ Texture2D::Texture2D(int w, int h, const uint8_t* rgba) : w_(w), h_(h) {
     assignId();
 }
 
+Texture2D::Texture2D(int w, int h, const uint8_t* rgba, bool opaque) : w_(w), h_(h), opaque_(opaque) {
+    handle_ = GetBackend()->CreateTexture(w, h, rgba);
+    assignId();
+}
+
 // FW: WEAR-ALLOC. Same as the nullptr constructor except the backend call (opaque_, then handle, then assignId: same order).
 Texture2D::Texture2D(int w, int h, UninitTag) : w_(w), h_(h) {
     opaque_ = headlessOpaque && GetBackend()->IsHeadless();
@@ -33,10 +40,11 @@ Texture2D::~Texture2D() {
     if (owns_ && handle_) GetBackend()->DestroyTexture(handle_);
 }
 
-RenderTarget2D::RenderTarget2D(int w, int h) {
+RenderTarget2D::RenderTarget2D(int w, int h, DepthFormat depth) {
     w_ = w; h_ = h;
     owns_ = false;  // the target owns its colour texture
     target_ = GetBackend()->CreateRenderTarget(w, h, &handle_);
+    if (depth != DepthFormat::None && target_ && GetBackend()->AttachRenderTargetDepth(target_, depth)) depth_ = depth;
     assignId();
 }
 

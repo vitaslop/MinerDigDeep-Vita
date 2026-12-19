@@ -1,14 +1,15 @@
 // OptionsMenu.cs port + the persisted options file. "Change storage device" is gone (one fixed device); item 1 is the
 // port's button-symbol setting (K12: Vita / Xbox = original); items 2-3 are the port's music / sound-effect volumes
-// (K25: percent of the original levels, 100 = original); Back is item 4. The Game version row was removed (the
-// PC version is chosen from the main menu and the pause menu). K27 removed K26's tree-fade item (always on);
-// an old file's tree_fade key is ignored and dropped on the next save.
+// (K25: percent of the original levels, 100 = original); item 4 is the port's see-through trees (K27, Off =
+// original); Back is item 5. The Game version row was removed (the PC version is chosen from the main menu and the
+// pause menu). K26's old tree_fade key is ignored and dropped on the next save.
 #include "x360/menus/options_menu.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include "safe_file.h"
 #include "x360/glyphs.h"
 #include <xna/sound.h>
 
@@ -42,10 +43,13 @@ void makeDirs(const std::string& path) {
 }
 
 bool loadOptions(Options* o) {
-    FILE* f = fopen(g_optionsPath.c_str(), "rb");
-    if (!f) return false;
-    char line[128];
-    while (fgets(line, sizeof line, f)) {
+    std::string text;
+    if (safefile::read(g_optionsPath, text) != safefile::OK) return false;
+    for (size_t pos = 0, end = 0; pos < text.size(); pos = end) {
+        end = text.find('\n', pos);
+        end = end == std::string::npos ? text.size() : end + 1;
+        const std::string row = text.substr(pos, end - pos);
+        const char* line = row.c_str();
         if (strncmp(line, "borderVisibleFix=", 17) == 0) o->borderVisibleFix = atoi(line + 17) != 0;
         if (strncmp(line, "glyph_style=", 12) == 0) {
             std::string v(line + 12);
@@ -54,31 +58,30 @@ bool loadOptions(Options* o) {
         }
         if (strncmp(line, "music_volume=", 13) == 0) o->musicVolume = clampVolume(atoi(line + 13), kMusicMax);
         if (strncmp(line, "sfx_volume=", 11) == 0) o->sfxVolume = clampVolume(atoi(line + 11), kSfxMax);
+        if (strncmp(line, "tree_see_through=", 17) == 0) o->treeSeeThrough = atoi(line + 17) != 0;
         // L1k: an old game_version= line is ignored here (game_version.cfg migrates it at boot) and dropped on save
     }
-    fclose(f);
     return true;
 }
 
 bool saveOptions(const Options& o) {
     size_t slash = g_optionsPath.find_last_of('/');
     if (slash != std::string::npos) makeDirs(g_optionsPath.substr(0, slash));
-    std::string tmp = g_optionsPath + ".tmp";
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return false;
-    bool ok = fprintf(f, "borderVisibleFix=%d\n", o.borderVisibleFix ? 1 : 0) > 0;
-    if (!o.glyphStyle.empty()) ok = fprintf(f, "glyph_style=%s\n", o.glyphStyle.c_str()) > 0 && ok;
-    ok = fprintf(f, "music_volume=%d\nsfx_volume=%d\n", o.musicVolume, o.sfxVolume) > 0 && ok;
-    ok = (fclose(f) == 0) && ok;
-    if (!ok) { remove(tmp.c_str()); return false; }
-    remove(g_optionsPath.c_str());  // rename onto an existing file fails on some libcs
-    return rename(tmp.c_str(), g_optionsPath.c_str()) == 0;
+    std::string text = "borderVisibleFix=" + std::to_string(o.borderVisibleFix ? 1 : 0) + "\n";
+    if (!o.glyphStyle.empty()) text += "glyph_style=" + o.glyphStyle + "\n";
+    text += "music_volume=" + std::to_string(o.musicVolume) + "\nsfx_volume=" + std::to_string(o.sfxVolume) + "\n";
+    text += "tree_see_through=" + std::to_string(o.treeSeeThrough ? 1 : 0) + "\n";
+    return safefile::replace(g_optionsPath, text);  // FW: a kill or full card keeps the old options
 }
 
 void applyOptions(Minor& game) {
     Options o;
     o.borderVisibleFix = game.borderVisibleFix;
-    if (loadOptions(&o)) game.borderVisibleFix = o.borderVisibleFix;
+    o.treeSeeThrough = game.treeFade;
+    if (loadOptions(&o)) {
+        game.borderVisibleFix = o.borderVisibleFix;
+        game.treeFade = o.treeSeeThrough;
+    }
     applyVolumes(o);  // no file: 100 / 100 = the original mix
     // Only an explicit option or the switch file changes the style the game was configured with.
     GlyphStyle sw = ResolveGlyphStyle(nullptr, g_glyphSwitchPath);
@@ -88,7 +91,7 @@ void applyOptions(Minor& game) {
 namespace {
 
 class OptionsMenu : public MenuBase {
-    enum { kMusic = 2, kSfx = 3, kBack = 4 };
+    enum { kMusic = 2, kSfx = 3, kTrees = 4, kBack = 5 };
 public:
     OptionsMenu(Minor& g, GameState prev) : MenuBase(g, GameState::OptionsMenu, prev) { menuChoice = 0; }
 
@@ -118,19 +121,23 @@ public:
             else if (game.keyRightHit) v = v < maxV ? v + 10 : maxV;
             else v = v >= maxV ? 0 : v + 10;
             o.borderVisibleFix = game.borderVisibleFix;
+            o.treeSeeThrough = game.treeFade;
             applyVolumes(o);
             saveOptions(o);
         } else if (game.keyEnterHit) {
-            if (menuChoice == 0 || menuChoice == 1) {
+            if (menuChoice == 0 || menuChoice == 1 || menuChoice == kTrees) {
                 Options o;
                 loadOptions(&o);  // keep the other options as saved
                 if (menuChoice == 0) {
                     game.borderVisibleFix = !game.borderVisibleFix;
+                } else if (menuChoice == kTrees) {
+                    game.treeFade = !game.treeFade;
                 } else {
                     game.setGlyphStyle(game.glyphStyle() == GlyphXbox ? GlyphVita : GlyphXbox);
                     o.glyphStyle = game.glyphStyle() == GlyphXbox ? "xbox" : "vita";
                 }
                 o.borderVisibleFix = game.borderVisibleFix;
+                o.treeSeeThrough = game.treeFade;
                 saveOptions(o);
             } else {
                 game.setGameState(GameState::MainMenu);
@@ -145,7 +152,8 @@ public:
         char musicLabel[40], sfxLabel[40];
         snprintf(musicLabel, sizeof musicLabel, "Music volume: %d%%", (int)(xna::UserMusicVolume() * 100.0f + 0.5f));
         snprintf(sfxLabel, sizeof sfxLabel, "Sound effects volume: %d%%", (int)(xna::UserSfxVolume() * 100.0f + 0.5f));
-        const char* const labels[kBack + 1] = {nullptr, nullptr, musicLabel, sfxLabel, "Back"};
+        const char* const labels[kBack + 1] = {nullptr, nullptr, musicLabel, sfxLabel,
+                                               game.treeFade ? "See-through trees: On" : "See-through trees: Off", "Back"};
         for (int i = 0; i <= kBack; i++) {
             xna::Color c = colText(transition);
             float x = 0.0f;

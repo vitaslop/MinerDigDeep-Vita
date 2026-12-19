@@ -13,7 +13,7 @@ extern const int kMaxSavedGames;  // 8
 
 // The contiguous slots game0.sav.. that exist (the C# stops at the first gap).
 std::vector<SaveSlot> listSaveSlots(const std::string& saveDir);
-// GAME: X2 put back a slot whose write was cut between the two renames (gameN.sav gone, .bak left); drop stale .tmp
+// GAME: X2 put back a slot whose write was cut between the two renames, finish a cut slot delete; drop stale .tmp
 int recoverSaveSlots(const std::string& saveDir);
 // Deletes slot idx and shifts the later ones down (SaveMenu/LoadMenu "Delete saved game?").
 bool deleteSaveSlot(const std::string& saveDir, const std::vector<SaveSlot>& slots, int idx);

@@ -13,6 +13,7 @@
 #else
 #include <chrono>
 #endif
+#include "safe_file.h"
 #include "x360/glyphs.h"
 #include "x360/menus/help_screen.h"
 #include "x360/menus/menus_slice.h"
@@ -75,6 +76,7 @@ Minor::Minor(xna::ContentManager& content, const MinorConfig& cfg) : content_(co
 }
 
 Minor::~Minor() {
+    joinSave();
     if (instance_ == this) instance_ = nullptr;
     if (worldGfx.dirtAtlas == dirtAtlas_.get()) worldGfx.dirtAtlas = nullptr;
     playerEnv.addTextParticle = nullptr;
@@ -1833,10 +1835,18 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
         TreeFade& tf = sceneryEnv.treeFade;
         tf.center = xna::Vector2((float)((int)p.position.X - (int)camera.X) + p.size.X / 2.0f,
                                  (float)((int)p.position.Y - (int)camera.Y) + p.size.Y / 2.0f);
+        int buildings = 0;
         for (size_t j = 0; j < scenery.size(); j++) {
             const SceneryType t = scenery[j]->getSceneryType();
             if (t != ST_Shop && t != ST_SavePoint) continue;
             const xna::Rectangle r = scenery[j]->screenRect(camera);
+            if (buildings < 2) {
+                float* c = tf.clip[buildings++];
+                c[0] = (float)r.X + (float)r.Width * 0.5f;
+                c[1] = (float)r.Y + (float)r.Height * 0.5f;
+                c[2] = 0.5f * std::sqrt((float)r.Width * (float)r.Width + (float)r.Height * (float)r.Height) + treefade::kClipMargin;
+                c[3] = treefade::kClipEdge;
+            }
             const float d = treefade::distToRect(tf.center, (float)r.X, (float)r.Y, (float)r.Width, (float)r.Height);
             const float s = 1.0f - treefade::smooth(treefade::kTrigger, treefade::kTrigger + treefade::kTriggerBand, d);
             if (s > tf.strength) tf.strength = s;
@@ -1850,7 +1860,16 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
             const std::vector<float>* old = treeReveal_->GetValue("reveal");
             if (!old || *old != rv) treeReveal_->SetValue("reveal", rv);  // SetValue flushes: only on a change
             const std::vector<float>* on = treeReveal_->GetValue("revealOn");
-            if (!on || (*on)[0] != tf.strength) treeReveal_->SetValue("revealOn", tf.strength);
+            for (int b = 0; b < 2; b++) {
+                const float* s = tf.clip[b];
+                const xna::Vector2 bc = vm ? vm->Transform(s[0], s[1]) : xna::Vector2(s[0], s[1]);
+                const std::vector<float> bv = {bc.X, bc.Y, s[2] * k, s[3] * k};
+                const char* name = b == 0 ? "clipA" : "clipB";
+                const std::vector<float>* was = treeReveal_->GetValue(name);
+                if (!was || *was != bv) treeReveal_->SetValue(name, bv);
+            }
+            const float clear = tf.strength * treefade::kMaxClear;
+            if (!on || (*on)[0] != clear) treeReveal_->SetValue("revealOn", clear);
             tf.effect = treeReveal_.get();
         }
     }
@@ -1874,9 +1893,10 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
         if (ropes[k]->getRectangle().Intersects(val6)) ropes[k]->draw(sb, camera, cameraSize);
     }
     p.draw(sb, camera, cameraSize);
-    partSys.draw(sb, camera, cameraSize);
+    if (!treeFade) partSys.draw(sb, camera, cameraSize);
     for (size_t m = 0; m < scenery.size(); m++)
         if (scenery[m]->isInFront()) scenery[m]->draw(sb, camera, cameraSize);
+    if (treeFade) partSys.draw(sb, camera, cameraSize);  // user 12-13: text ("Game Saved") draws in front of the trees
     sceneryEnv.treeFade.on = false;  // other draws of the scenery (menus) never fade
     if (borderVisibleFix) {
         xna::Rectangle val7;
@@ -2098,19 +2118,22 @@ std::string Minor::savePath(const std::string& fileName) const {
     return d + fileName;
 }
 
-// Temp file + rename, keeping one backup (the Steam port's save_store pattern): a crash mid-write leaves the old save.
+// FW: temp file, fsync, rename, keeping one backup: a crash or power loss mid-write leaves the old save.
 bool Minor::writeSaveFile(const std::string& path, const std::vector<uint8_t>& bytes) {
     std::string tmp = path + ".tmp", bak = path + ".bak";
     FILE* f = fopen(tmp.c_str(), "wb");
     if (!f) return false;
     bool ok = fwrite(bytes.data(), 1, bytes.size(), f) == bytes.size();
+    ok = ok && fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = (fclose(f) == 0) && ok;
     if (!ok) {
         remove(tmp.c_str());
         return false;
     }
-    remove(bak.c_str());
-    rename(path.c_str(), bak.c_str());  // may fail when there is no old save
+    if (safefile::present(path)) {  // with no current save, a lone backup is the only copy: leave it
+        remove(bak.c_str());
+        rename(path.c_str(), bak.c_str());
+    }
     if (rename(tmp.c_str(), path.c_str()) != 0) {
         rename(bak.c_str(), path.c_str());
         remove(tmp.c_str());
@@ -2119,8 +2142,41 @@ bool Minor::writeSaveFile(const std::string& path, const std::vector<uint8_t>& b
     return true;
 }
 
+void Minor::addSavedParticle() {
+    if (!player) return;
+    partSys.addParticle(Particle(xna::Vector2(player->position.X, player->position.Y), xna::Vector2(0.0f, -100.0f),
+                                 xna::Vector2(0.0f, -100.0f), xna::Vector2(0.0f, 0.0f), 1500, 1500, PR_NONE, "Game Saved",
+                                 xna::Color(255, 255, 255, 190)));
+}
+
+// FW: one line per save, always on the game thread.
+void Minor::finishSave(const std::string& path, size_t size) {
+    logf("x360: save serialise ms=%.2f write ms=%.2f async=%d ok=%d", serialiseMs_, writeMs_, (int)cfg_.asyncSave,
+         (int)writeOk_);
+    if (writeOk_) logf("x360: saveGame %s %d bytes", path.c_str(), (int)size);
+    else logf("x360: saveGame %s failed", path.c_str());
+}
+
+bool Minor::joinSave() {
+    if (saveThread_.joinable()) {
+        saveThread_.join();
+        finishSave(writePath_, writeSize_);
+    }
+    return writeOk_;
+}
+
+SaveWrite Minor::pollSave() {
+    if (saveThread_.joinable()) {
+        if (!writeDone_.load()) return SaveWrite::Busy;
+        if (joinSave()) addSavedParticle();  // "Game Saved" only once the file is on the card
+    }
+    return writeOk_ ? SaveWrite::Ok : SaveWrite::Failed;
+}
+
 bool Minor::saveGame(const std::string& fileName) {
+    joinSave();
     if (!player || !world) return false;
+    const double start = nowMs();
     xna::BinaryWriter bw;
     int num = 8;
     bw.WriteInt32(num);
@@ -2152,15 +2208,25 @@ bool Minor::saveGame(const std::string& fileName) {
     bw.Write(borderVisibleFix);
     bw.Write(playerEnterMine);
     std::string path = savePath(fileName);
-    if (!writeSaveFile(path, bw.data())) {
-        logf("x360: saveGame %s failed", path.c_str());
-        return false;
+    serialiseMs_ = nowMs() - start;
+    if (cfg_.asyncSave) {
+        writePath_ = path;
+        writeSize_ = (size_t)bw.size();
+        writeDone_.store(false);
+        saveThread_ = std::thread([this, path, bytes = std::vector<uint8_t>(bw.data())] {
+            const double t = nowMs();
+            writeOk_ = writeSaveFile(path, bytes);
+            writeMs_ = nowMs() - t;
+            writeDone_.store(true);
+        });
+        return true;
     }
-    partSys.addParticle(Particle(xna::Vector2(player->position.X, player->position.Y), xna::Vector2(0.0f, -100.0f),
-                                 xna::Vector2(0.0f, -100.0f), xna::Vector2(0.0f, 0.0f), 1500, 1500, PR_NONE, "Game Saved",
-                                 xna::Color(255, 255, 255, 190)));
-    logf("x360: saveGame %s %d bytes", path.c_str(), (int)bw.size());
-    return true;
+    const double t = nowMs();
+    writeOk_ = writeSaveFile(path, bw.data());
+    writeMs_ = nowMs() - t;
+    finishSave(path, (size_t)bw.size());
+    if (writeOk_) addSavedParticle();
+    return writeOk_;
 }
 
 void Minor::readFlags(xna::BinaryReader& r, int num, bool trial) {
@@ -2209,54 +2275,96 @@ void Minor::readFlags(xna::BinaryReader& r, int num, bool trial) {
     }
 }
 
+// GAME: falls back to the backup when the save is missing, unreadable or does not parse
 bool Minor::loadGame(const std::string& fileName) {
+    joinSave();
+    const double t0 = nowMs();
+    const std::string path = savePath(fileName), bak = path + ".bak";
+    std::vector<uint8_t> data;
+    const bool readOk = safefile::read_bytes(path, data);
+    if (!readOk) logf("x360: loadGame %s: cannot read", path.c_str());
+    double tRead = nowMs();  // read ms = file read(s), including the backup read below
+    if (readOk && applySave(fileName, path, data)) {
+        logf("x360: load read ms=%.1f build ms=%.1f", tRead - t0, nowMs() - tRead);
+        return true;
+    }
+    const bool bakOk = safefile::read_bytes(bak, data);
+    tRead = nowMs();
+    if (!bakOk || !applySave(fileName, bak, data)) return false;
+    logf("x360: loadGame %s: loaded the backup", path.c_str());
+    if (readOk) {  // the bad file is kept aside, so the next save does not rotate it over the good copy
+        // parked as .tmp first: a kill before the second rename then looks like a cut save (recoverSaveSlots)
+        const std::string tmp = path + ".tmp", bad = path + ".bad";
+        remove(tmp.c_str());
+        if (rename(path.c_str(), tmp.c_str()) == 0) {
+            rename(bak.c_str(), path.c_str());
+            remove(bad.c_str());
+            rename(tmp.c_str(), bad.c_str());
+        }
+    } else if (!safefile::present(path)) {
+        rename(bak.c_str(), path.c_str());
+    }
+    logf("x360: load read ms=%.1f build ms=%.1f", tRead - t0, nowMs() - tRead);
+    return true;
+}
+
+// GAME: everything is read into temporaries; the live game changes only once the whole file has parsed
+bool Minor::applySave(const std::string& fileName, const std::string& path, const std::vector<uint8_t>& data) {
+    xna::BinaryReader r(data);
+    int num = r.ReadInt32();
+    std::unique_ptr<World> nw(new World());
+    if (!nw->loadData(r)) { logf("x360: loadGame %s: bad world block", path.c_str()); return false; }
+    nw->particles = &partSys;
+    const float camX = (float)r.ReadDouble(), camY = (float)r.ReadDouble();
+    const float camW = (float)r.ReadDouble(), camH = (float)r.ReadDouble();
+    std::unique_ptr<Player> np(new Player(playerTex_));
+    np->loadData(r);
+    int num2 = r.ReadInt32();
+    if (r.fail() || num2 < 0 || (size_t)num2 * kRopeBytes > r.remaining()) { logf("x360: loadGame: bad rope count"); return false; }
+    std::vector<std::unique_ptr<Rope> > newRopes;
+    for (int i = 0; i < num2; i++) {
+        newRopes.push_back(std::unique_ptr<Rope>(new Rope(0, 0, 0, nw.get())));
+        newRopes.back()->loadData(r);
+    }
+    int num3 = r.ReadInt32();
+    if (r.fail() || num3 < 0 || num3 > 100000) { logf("x360: loadGame: bad scenery count"); return false; }
+    std::vector<std::unique_ptr<Scenery> > newScenery;
+    for (int j = 0; j < num3 && !r.fail(); j++) newScenery.push_back(std::unique_ptr<Scenery>(new Scenery(r)));
+    const int32_t state = r.ReadInt32();
+    const bool running = r.ReadBoolean();
+    const int32_t width = r.ReadInt32(), height = r.ReadInt32(), top = r.ReadInt32();
+    const float shake = (float)r.ReadDouble();
+    const int32_t timeMS = r.ReadInt32();
+    // one byte per flag readFlags will read for this version
+    const size_t flagBytes = num >= 8 ? 21 : num == 7 ? 20 : num == 6 ? 19 : num == 5 ? 18 : num == 4 ? 14 :
+                             num == 3 ? 13 : num == 2 ? 10 : 0;
+    if (r.fail() || r.remaining() < flagBytes) { logf("x360: loadGame %s: file too short", path.c_str()); return false; }
+
     startGameInProgress = 3;
     firstCameraPan = false;
     stopMusic(introMusicInstance_);
     stopMusic(aboveMusicInstance_);
     stopMusic(belowMusicInstance_);
-    std::string path = savePath(fileName);
-    std::vector<uint8_t> data;
-    if (!xna::ReadWholeFile(path.c_str(), data)) {
-        logf("x360: loadGame %s: cannot read", path.c_str());
-        return false;
-    }
     gameName = fileName;
-    xna::BinaryReader r(data);
-    int num = r.ReadInt32();
-    std::unique_ptr<World> nw(new World());
-    if (!nw->loadData(r)) { logf("x360: loadGame %s: bad world block", path.c_str()); return false; }
-    world = std::move(nw);  // C#: the world is replaced before anything else can fail
-    world->particles = &partSys;
-    camera.X = (float)r.ReadDouble();
-    camera.Y = (float)r.ReadDouble();
-    cameraSize.X = (float)r.ReadDouble();
-    cameraSize.Y = (float)r.ReadDouble();
-    player.reset(new Player(playerTex_));
-    player->loadData(r);
-    int num2 = r.ReadInt32();
-    if (r.fail() || num2 < 0 || (size_t)num2 * kRopeBytes > r.remaining()) { logf("x360: loadGame: bad rope count"); return false; }
-    ropes.clear();
-    for (int i = 0; i < num2; i++) {
-        ropes.push_back(std::unique_ptr<Rope>(new Rope(0, 0, 0, world.get())));
-        ropes.back()->loadData(r);
-    }
-    int num3 = r.ReadInt32();
-    if (r.fail() || num3 < 0 || num3 > 100000) { logf("x360: loadGame: bad scenery count"); return false; }
-    scenery.clear();
+    world = std::move(nw);
+    camera.X = camX;
+    camera.Y = camY;
+    cameraSize.X = camW;
+    cameraSize.Y = camH;
+    player = std::move(np);
+    ropes.swap(newRopes);
+    scenery.swap(newScenery);
     lastHostScenery_ = nullptr;
-    for (int j = 0; j < num3; j++) scenery.push_back(std::unique_ptr<Scenery>(new Scenery(r)));
     partSys.clear();
-    setGameState((GameState)r.ReadInt32());
+    setGameState((GameState)state);
     if (gameState == GameState::SaveMenu) gameState = GameState::GameLoop;
-    gameRunning = r.ReadBoolean();
-    worldWidth = r.ReadInt32();
-    worldHeight = r.ReadInt32();
-    earthTop = r.ReadInt32();
-    screenShake = (float)r.ReadDouble();
-    totalTimeMS = r.ReadInt32();
+    gameRunning = running;
+    worldWidth = width;
+    worldHeight = height;
+    earthTop = top;
+    screenShake = shake;
+    totalTimeMS = timeMS;
     readFlags(r, num, false);
-    if (r.fail()) { logf("x360: loadGame %s: file too short", path.c_str()); return false; }
     if ((int)gameState < 0 || gameState >= GameState::Count) gameState = GameState::GameLoop;
     partSys.addParticle(Particle(xna::Vector2(player->position.X, player->position.Y), xna::Vector2(0.0f, -100.0f),
                                  xna::Vector2(0.0f, 0.0f), xna::Vector2(0.0f, 0.0f), 1500, 1500, PR_NONE, "Game Loaded",

@@ -76,14 +76,15 @@ PerfStats PerfRecorder::Stats() const {
     double t = 0;
     for (uint32_t i = 0; i < n; i++) t += sorted[i];
     s.onePctLowMs = t / n / 1000.0;
+    s.p99Ms = sorted[count_ / 100] / 1000.0;  // FW: descending order, so index n/100 is the 99th percentile
     return s;
 }
 
 std::string PerfRecorder::Summary(const char* label) const {
     PerfStats s = Stats();
-    char b[320];
-    std::snprintf(b, sizeof b, "%s: %llu frames avg %.1fms (%.1ffps) 1%%low %.1fms (%.1ffps) worst %.1fms over16.7/25/33.3 %llu/%llu/%llu jitter %.2fms",
-                  label ? label : "perf", (unsigned long long)s.frames, s.avgMs, s.AvgFps(), s.onePctLowMs, s.OnePctLowFps(), s.worstMs,
+    char b[360];
+    std::snprintf(b, sizeof b, "%s: %llu frames avg %.1fms (%.1ffps) 1%%low %.1fms (%.1ffps) p99 %.1fms worst %.1fms over16.7/25/33.3 %llu/%llu/%llu jitter %.2fms",
+                  label ? label : "perf", (unsigned long long)s.frames, s.avgMs, s.AvgFps(), s.onePctLowMs, s.OnePctLowFps(), s.p99Ms, s.worstMs,
                   (unsigned long long)s.over16_7, (unsigned long long)s.over25, (unsigned long long)s.over33_3, s.jitterMs);
     return b;
 }

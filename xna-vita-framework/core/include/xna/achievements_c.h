@@ -36,7 +36,8 @@ void xna_ach_flush(void);                                 /* before the process 
 int xna_collection_profile_dir(const char* root, char* out, int out_size);
 
 /* The "Achievement unlocked" popup, drawn by this library into a bitmap so the game only draws one textured quad.
- * Call once per frame. NULL = nothing to show. Pixels are RGBA8, straight alpha, w*h*4 bytes, valid until the next call.
+ * Call once per frame. NULL = nothing to show (also while a new popup is being drawn on a worker thread: it appears a frame or
+ * more after the unlock). Pixels are RGBA8, straight alpha, w*h*4 bytes, valid until the next call.
  * x, y: top-left on a 960x544 screen. alpha: 0..1, multiply the quad by it. serial changes when the pixels change (re-upload). */
 const unsigned char* xna_ach_popup(float dt_seconds, int* w, int* h, int* x, int* y, float* alpha, int* serial);
 

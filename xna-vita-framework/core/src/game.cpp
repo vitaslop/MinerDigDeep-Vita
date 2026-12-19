@@ -97,7 +97,9 @@ void Game::EndDraw() { GetBackend()->Present(); }
 int Game::Tick(uint64_t elapsedMicros) {
     EnsureInitialized();
     {   // FW: FW-FRAMEPAIR: a test capture between two frames must not turn into catch-up updates
-        const uint64_t stall = GetBackend()->TakeStallMicros();
+        const uint64_t taken = GetBackend()->TakeStallMicros(), stall = taken + stallCarry_;
+        stallCarry_ = 0;
+        if (PerfSkipStalls && taken > 0) Perf.Pause();  // FW: K041. stalled between frames: that gap is not a frame
         if (stall > 0) elapsedMicros = elapsedMicros > stall + 16667 ? elapsedMicros - stall : 16667;
     }
     // FW: suspend-resume. A backend losing focus, or a gap longer than SuspendGapMicros, is a suspend: tell the game, drop the debt.
@@ -147,8 +149,13 @@ int Game::Tick(uint64_t elapsedMicros) {
         if (g_overlay) { FlushDraws(); g_overlay->Draw(); FlushDraws(); }
         if (Perf.enabled) { const uint64_t n = GetBackend()->NowMicros(); Perf.AddWorkMicros(n >= workStart ? (uint32_t)(n - workStart) : 0); }
         EndDraw();
+        bool stalled = false;
+        if (PerfSkipStalls && Perf.enabled) {  // FW: K041. stalled inside this frame: no sample; the next Tick still takes it off elapsed
+            const uint64_t s = GetBackend()->TakeStallMicros();
+            if (s > 0) { stallCarry_ += s; stalled = true; Perf.Pause(); }
+        }
         if (Perf.enabled) Perf.Frame(GetBackend()->NowMicros());
-        if (PacingEnabled && Perf.enabled && (Perf.Stats().frames % Pacing.minWindowFrames) == 0) {
+        if (!stalled && PacingEnabled && Perf.enabled &&(Perf.Stats().frames % Pacing.minWindowFrames) == 0) {
             const int prev = Pacing.interval, next = Pacing.Advise(Perf.Stats());
             if (next != prev) { GetBackend()->SetPresentInterval(next); Perf.Reset(); }
         }
@@ -172,6 +179,11 @@ void Game::Run() {
     if (contentLoaded_) UnloadContent();
     EndRun();
     if (g_overlay) g_overlay->Exiting();
+    if (Perf.enabled && PerfLogSink) {  // FW: perf exit line into the device log
+        std::string lab = PerfSceneLabel();
+        std::string l = std::string(PerfCleanRun ? "[run] clean=1 " : "") + Perf.Summary(lab.empty() ? "exit" : lab.c_str());
+        PerfLogSink(l.c_str());
+    }
     if (Perf.enabled && !PerfFile.empty()) {
         std::string lab = PerfSceneLabel();
         Perf.WriteSummary(PerfFile.c_str(), lab.empty() ? "exit" : lab.c_str());

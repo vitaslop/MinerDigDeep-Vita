@@ -11,6 +11,8 @@ bool g_merge = false;
 bool g_has = false;
 BatchInfo g_pend;
 std::vector<Vertex> g_pendV;
+bool g_prof = false;
+SpriteBatchProfData g_profD = {0, 0, 0, 0, 0, 0};
 
 void submit(const BatchInfo& bi, const Vertex* v, int quads) {
     if (!g_merge) { GetBackend()->DrawBatch(bi, v, quads); return; }
@@ -25,6 +27,9 @@ void submit(const BatchInfo& bi, const Vertex* v, int quads) {
 void SubmitQuads(const BatchInfo& info, const Vertex* quads, int quadCount) {
     if (quadCount > 0) submit(info, quads, quadCount);
 }
+
+void SetSpriteBatchProf(bool on) { g_prof = on; g_profD = SpriteBatchProfData{0, 0, 0, 0, 0, 0}; }
+SpriteBatchProfData TakeSpriteBatchProf() { SpriteBatchProfData d = g_profD; g_profD = SpriteBatchProfData{0, 0, 0, 0, 0, 0}; return d; }
 
 void SetBatchMerge(bool on) { FlushDraws(); g_merge = on; }
 bool BatchMergeOn() { return g_merge; }
@@ -59,34 +64,54 @@ void SpriteBatch::End() {
 
 void SpriteBatch::flush() {
     if (items_.empty()) return;
+    // FW: sort an index array (4-byte moves, not 96-byte Items) and skip the sort when the items are already in order
+    // (is_sorted under a strict weak order means stable_sort would change nothing). Same draw order as before.
+    const size_t n = items_.size();
+    const uint64_t t0 = g_prof ? GetBackend()->NowMicros() : 0;
+    uint64_t copyUs = 0, submitUs = 0, runs = 0;
+    bool sorted = true;
+    auto order = [&](auto less) {
+        if (std::is_sorted(items_.begin(), items_.end(), less)) return;
+        idx_.resize(n);
+        for (size_t k = 0; k < n; k++) idx_[k] = (uint32_t)k;
+        std::stable_sort(idx_.begin(), idx_.end(), [&](uint32_t a, uint32_t b) { return less(items_[a], items_[b]); });
+        sorted = false;
+    };
     switch (sort_) {
     case SpriteSortMode::Texture:
-        std::stable_sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.texId < b.texId; });
+        order([](const Item& a, const Item& b) { return a.texId < b.texId; });
         break;
     case SpriteSortMode::BackToFront:  // larger depth is farther: drawn first
-        std::stable_sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.depth > b.depth; });
+        order([](const Item& a, const Item& b) { return a.depth > b.depth; });
         break;
     case SpriteSortMode::FrontToBack:
-        std::stable_sort(items_.begin(), items_.end(), [](const Item& a, const Item& b) { return a.depth < b.depth; });
+        order([](const Item& a, const Item& b) { return a.depth < b.depth; });
         break;
     default: break;
     }
+    auto at = [&](size_t k) -> const Item& { return sorted ? items_[k] : items_[idx_[k]]; };
     BatchInfo bi;
     bi.blend = blend_;
     bi.effect = effect_;
     bi.target = GraphicsDevice::CurrentTargetHandle();
+    const uint64_t t1 = g_prof ? GetBackend()->NowMicros() : 0;
     size_t i = 0;
-    while (i < items_.size()) {
+    while (i < n) {
         size_t j = i;
+        const uint64_t c0 = g_prof ? GetBackend()->NowMicros() : 0;
         run_.clear();
-        while (j < items_.size() && items_[j].texHandle == items_[i].texHandle) {
-            run_.insert(run_.end(), items_[j].v, items_[j].v + 4);
+        const auto th = at(i).texHandle;
+        while (j < n && at(j).texHandle == th) {
+            run_.insert(run_.end(), at(j).v, at(j).v + 4);
             j++;
         }
-        bi.texture = items_[i].texHandle;
+        bi.texture = th;
+        const uint64_t c1 = g_prof ? GetBackend()->NowMicros() : 0;
         submit(bi, &run_[0], (int)(j - i));
+        if (g_prof) { copyUs += c1 - c0; submitUs += GetBackend()->NowMicros() - c1; runs++; }
         i = j;
     }
+    if (g_prof) { g_profD.sortUs += t1 - t0; g_profD.copyUs += copyUs; g_profD.submitUs += submitUs; g_profD.flushes++; g_profD.runs += (uint32_t)runs; g_profD.quads += (uint32_t)n; }
     items_.clear();
 }
 

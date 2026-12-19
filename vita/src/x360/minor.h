@@ -3,6 +3,8 @@
 // ropes, scenery, shop/save points), drawGame (camera, lantern render target, layers), drawGUI (HUD), music by depth,
 // save v8 / load v1..v8 / trial map. All logic in 360 screen pixels; the view matrix scales to the back buffer.
 #pragma once
+#include <atomic>
+#include <thread>
 #include <memory>
 #include <string>
 #include <vector>
@@ -100,7 +102,11 @@ struct MinorConfig {
     int glyphStyle = 1;
     std::string saveDir = "Minor";      // the StorageContainer "Minor" folder
     std::string trialMap;               // Resources/trial_map.sav (full path), for loadTrialGame
+    // FW: saveGame serialises on the caller and writes the file on a thread (pollSave/joinSave give the result).
+    bool asyncSave = false;
 };
+
+enum class SaveWrite { Busy, Ok, Failed };  // FW: state of the last save's file write
 
 // One SoundEffectInstance of the music (the 360 plays music as looping SoundEffects with volume fades); the port
 // routes the loudest one to the audio module's music stream (Backend::PlayMusic).
@@ -124,8 +130,12 @@ public:
 
     void newGame();
     void newMine();
-    bool saveGame(const std::string& fileName);
+    bool saveGame(const std::string& fileName);  // asyncSave: true = write started
+    SaveWrite pollSave();  // FW: never blocks; reaps and logs a finished write
+    bool joinSave();       // FW: waits for a pending write; false = the last write failed
     bool loadGame(const std::string& fileName);
+    // GAME: parses one save file; changes nothing unless the whole of it parsed
+    bool applySave(const std::string& fileName, const std::string& path, const std::vector<uint8_t>& data);
     bool loadTrialGame(const std::string& filenameFull);
     void elevatorsCall();
     void setGameState(GameState s);
@@ -264,7 +274,16 @@ private:
     void stopMusic(MusicVoice& v) { v.active = false; }
     bool musicStopped(const MusicVoice& v) const;
     void applyMusic();
-    bool writeSaveFile(const std::string& path, const std::vector<uint8_t>& bytes);
+    static bool writeSaveFile(const std::string& path, const std::vector<uint8_t>& bytes);  // runs on the writer thread
+    void finishSave(const std::string& path, size_t size);  // FW: game thread: log the write's result
+    void addSavedParticle();
+    // FW: the pending write; writeOk_/writeMs_ belong to the writer until it is joined.
+    std::thread saveThread_;
+    std::atomic<bool> writeDone_{false};
+    bool writeOk_ = true;
+    double writeMs_ = 0.0, serialiseMs_ = 0.0;
+    std::string writePath_;
+    size_t writeSize_ = 0;
     std::string savePath(const std::string& fileName) const;
     static void addTextParticle(xna::Vector2 pos, xna::Vector2 minVel, xna::Vector2 maxVel, xna::Vector2 gravity,
                                 int minLife, int maxLife, const std::string& text, xna::Color colour);

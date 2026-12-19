@@ -1849,6 +1849,10 @@ int main(int, char**) {
             if (af.scripted) { apTouch = af.touch; apTx = af.tx; apTy = af.ty; }
             for (auto& l : af.logs) logf_("steam autoplay log: %s", l.c_str());
             for (auto& sn : af.shots) apShots.push_back(sn);
+            if (af.giveRes > 0 && g_inv) {   // test only: every resource kind x giveRes
+                for (int r = 0; r <= RES_DEATHIUM; r++) g_inv->AddItemIgnoreOverflow(make_item(itemid_resource(r), af.giveRes));
+                logf_("steam autoplay: giveres %d", af.giveRes);
+            }
             if (af.quit) { logf_("steam autoplay: quit"); g_quit = true; }
             if (af.scripted) {   // replace the real pad (sticks centred)
                 unsigned b = 0;

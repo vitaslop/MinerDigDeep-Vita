@@ -36,6 +36,8 @@ struct SkinVertex3 {
 // FW: modules/avatar. bones: boneCount * 12 floats, three rows per bone (row r = m[r], m[4+r], m[8+r], m[12+r] of a row-vector Mat4 with World folded in).
 // Screen mapping like DrawTriangles3D: x = cx + X, y = groundY - Y, z = Z * zMul + zOffset (zMul includes any depth flip sign).
 // cull: 0 none, 1 drop counter-clockwise-on-screen-y-up (GL_FRONT), 2 drop clockwise (GL_BACK). tint multiplies the vertex colour (R low byte).
+// FW: FW-SKIN-UVCLAMP. The UV rectangle one skin vertex may sample (u0 <= u1, v0 <= v1); the 3 vertices of a triangle carry the same one.
+struct SkinUvRect { float u0, v0, u1, v1; };
 struct SkinDraw {
     const float* bones = nullptr;
     int boneCount = 0;
@@ -50,9 +52,15 @@ struct SkinDraw {
     bool clearRect = false;
     float rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
     uint8_t fill = 0;
+    // FW: FW-SKIN-UVCLAMP. Clamp each fragment's UV to the mesh's SetSkinMeshUvRects rectangles (stops MSAA edge samples reading a
+    // neighbouring atlas texture). Default off, and ignored for a mesh without rectangles: the old draw.
+    bool uvClamp = false;
 };
 
 class Effect;
+
+// FW: FW-RT-DEPTH. XNA 4.0 DepthFormat (same order). None = colour-only target.
+enum class DepthFormat { None, Depth16, Depth24, Depth24Stencil8 };
 
 struct BatchInfo {
     uint32_t texture = 0;  // backend texture handle
@@ -105,6 +113,10 @@ public:
     // Render target: returns the target handle and its colour texture handle in *tex.
     virtual uint32_t CreateRenderTarget(int w, int h, uint32_t* tex) = 0;
     virtual void DestroyRenderTarget(uint32_t h) = 0;
+    // FW: FW-RT-DEPTH. Give a new target a depth (and stencil) buffer, released by DestroyRenderTarget. Clear/ClearRect of such a
+    // target then reset depth and stencil too; contents are only kept while it stays bound (XNA DiscardContents).
+    // false = unsupported or failed: the target stays colour only.
+    virtual bool AttachRenderTargetDepth(uint32_t target, DepthFormat format) { (void)target; (void)format; return false; }
 
     // Effects (CG vertex + fragment source). Returns 0 on failure.
     virtual uint32_t CreateEffect(const std::string& name, const std::string& vsrc, const std::string& fsrc) = 0;
@@ -118,6 +130,9 @@ public:
         (void)x; (void)y; (void)w; (void)h;
         Clear(target, c);
     }
+    // FW: FW-SCISSOR-RECT. XNA ScissorTestEnable + ScissorRectangle: while enabled, DrawBatch is clipped to (x, y, w, h) in
+    // target px, y down (same space as ClearRect). Callers flush pending draws first. Default: ignored (no scissor).
+    virtual void SetScissor(bool enabled, int x, int y, int w, int h) { (void)enabled; (void)x; (void)y; (void)w; (void)h; }
     virtual void DrawBatch(const BatchInfo& info, const Vertex* quads, int quadCount) = 0;  // 4 vertices per quad
     // Optional: textured triangles (3 vertices each) drawn with a depth test, so no sorting is needed. clearDepth clears the depth
     // buffer first. info.texture/blend/target as DrawBatch; info.effect is ignored. Returns false if unsupported (caller sorts and uses DrawBatch).
@@ -125,6 +140,9 @@ public:
     // FW: modules/avatar. GPU skinning: upload a static mesh once (0 = not supported or failed), draw it with a bone palette (false = not drawn, use the CPU path).
     virtual uint32_t CreateSkinMesh(const SkinVertex3* verts, int vertCount, const uint16_t* idx, int idxCount) { (void)verts; (void)vertCount; (void)idx; (void)idxCount; return 0; }
     virtual void DestroySkinMesh(uint32_t mesh) { (void)mesh; }
+    // FW: FW-SKIN-UVCLAMP. One rectangle per vertex of the mesh (vertCount as given to CreateSkinMesh; see <xna/skin_uv.h>), used by draws
+    // with SkinDraw::uvClamp. false = not supported or rejected (draws stay unclamped).
+    virtual bool SetSkinMeshUvRects(uint32_t mesh, const SkinUvRect* rects, int vertCount) { (void)mesh; (void)rects; (void)vertCount; return false; }
     virtual bool DrawSkinMesh(const BatchInfo& info, uint32_t mesh, const SkinDraw& d) { (void)info; (void)mesh; (void)d; return false; }
     virtual int BackBufferWidth() const = 0;
     virtual int BackBufferHeight() const = 0;
@@ -180,5 +198,9 @@ bool BatchMergeOn();
 void FlushDraws();
 // Raw quads (4 vertices each, any shape) through the same merge path as SpriteBatch (K17 lantern mask geometry).
 void SubmitQuads(const BatchInfo& info, const Vertex* quads, int quadCount);
+// FW: SpriteBatch::flush timing split (diagnostic, default off). Microseconds summed since the last Take; Take resets.
+struct SpriteBatchProfData { uint64_t sortUs, copyUs, submitUs; uint32_t flushes, runs, quads; };
+void SetSpriteBatchProf(bool on);
+SpriteBatchProfData TakeSpriteBatchProf();
 
 }  // namespace xna

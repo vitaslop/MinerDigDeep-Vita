@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <ctime>
 #include <sys/stat.h>
+#include "safe_file.h"
 
 namespace x360 {
 
@@ -12,15 +13,35 @@ static std::string join(const std::string& dir, const std::string& f) {
     return dir.empty() || dir[dir.size() - 1] == '/' ? dir + f : dir + "/" + f;
 }
 
-// GAME: X2 a kill inside Minor::writeSaveFile leaves only gameN.sav.bak (+ .tmp): nothing read those, and the list
-// stopped at the gap, hiding every higher slot. Returns the number of slots put back.
+// GAME: moves a slot onto an empty one by rename, backup first; a kill in between is finished by recoverSaveSlots
+static bool moveSlot(const std::string& from, const std::string& to) {
+    const std::string fromBak = from + ".bak", toBak = to + ".bak";
+    if (safefile::present(fromBak)) {
+        remove(toBak.c_str());
+        if (rename(fromBak.c_str(), toBak.c_str()) != 0) return false;
+    }
+    return rename(from.c_str(), to.c_str()) == 0;
+}
+
+// GAME: X2 a kill inside Minor::writeSaveFile leaves gameN.sav.bak + .tmp (put back the .bak); a kill inside a slot
+// delete leaves a gap below a higher slot (move that one down). Returns the number of slots put back.
 int recoverSaveSlots(const std::string& saveDir) {
     int n = 0;
     for (int i = 0; i < kMaxSavedGames; i++) {
         const std::string p = join(saveDir, "game" + std::to_string(i) + ".sav");
+        const std::string next = join(saveDir, "game" + std::to_string(i + 1) + ".sav");
         const std::string bak = p + ".bak", tmp = p + ".tmp";
-        struct stat st;
-        if (stat(p.c_str(), &st) != 0 && stat(bak.c_str(), &st) == 0 && rename(bak.c_str(), p.c_str()) == 0) n++;
+        if (!safefile::present(p)) {
+            const bool hasBak = safefile::present(bak);
+            const bool cutSave = hasBak && safefile::present(tmp);
+            const bool cutDelete = !cutSave && i + 1 < kMaxSavedGames && safefile::present(next) &&
+                                   !(hasBak && safefile::present(next + ".bak"));
+            if (cutDelete) {
+                if (moveSlot(next, p)) n++;
+            } else if (hasBak && rename(bak.c_str(), p.c_str()) == 0) {
+                n++;
+            }
+        }
         remove(tmp.c_str());
     }
     return n;
@@ -43,29 +64,15 @@ std::vector<SaveSlot> listSaveSlots(const std::string& saveDir) {
     return out;
 }
 
-static bool copyFile(const std::string& from, const std::string& to) {
-    FILE* f = fopen(from.c_str(), "rb");
-    if (!f) return false;
-    std::string data;
-    char buf[4096];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, n);
-    fclose(f);
-    FILE* g = fopen(to.c_str(), "wb");
-    if (!g) return false;
-    bool ok = fwrite(data.data(), 1, data.size(), g) == data.size();
-    return (fclose(g) == 0) && ok;
-}
-
+// GAME: the kept mines are only renamed, never copied or rewritten. The .bak goes first so it cannot come back alone.
 bool deleteSaveSlot(const std::string& saveDir, const std::vector<SaveSlot>& slots, int idx) {
     if (idx < 0 || idx >= (int)slots.size()) return false;
-    for (int i = idx + 1; i < (int)slots.size(); i++) {
-        if (!copyFile(join(saveDir, slots[i].file), join(saveDir, slots[i - 1].file))) return false;
-        remove((join(saveDir, slots[i - 1].file) + ".bak").c_str());
-    }
-    const std::string last = join(saveDir, slots.back().file);
-    remove(last.c_str());
-    remove((last + ".bak").c_str());
+    const std::string gone = join(saveDir, slots[idx].file);
+    remove((gone + ".tmp").c_str());
+    remove((gone + ".bak").c_str());
+    if (safefile::present(gone + ".bak") || remove(gone.c_str()) != 0) return false;
+    for (int i = idx + 1; i < (int)slots.size(); i++)
+        if (!moveSlot(join(saveDir, slots[i].file), join(saveDir, slots[i - 1].file))) return false;
     return true;
 }
 
@@ -79,6 +86,7 @@ public:
         MenuBase::update(dt);
         const std::string& dir = game.config().saveDir;
         if (!listed_) { slots_ = listSaveSlots(dir); listed_ = true; }
+        if (waiting_) { finishWhenWritten(); return; }  // GAME: input is ignored until the file is written
         if (failed_) {
             if (game.keyEnterHit || game.keyBHit || game.keyBackHit || game.keyEscapeHit) game.setGameState(GameState::GameLoop);
             return;
@@ -92,7 +100,8 @@ public:
             if (menuChoice != (int)slots_.size() && menuChoice >= 0 && menuChoice < (int)slots_.size()) {
                 makeDirs(dir);
                 if (!game.saveGame(slots_[menuChoice].file)) { failed_ = true; return; }
-                game.setGameState(GameState::GameLoop);
+                finishWhenWritten();
+                if (waiting_ || failed_) return;
             }
         }
         readyToSaveOver_ = false;
@@ -154,7 +163,8 @@ public:
                     readyToSave_ = false;
                     return;
                 }
-                game.setGameState(GameState::GameLoop);
+                finishWhenWritten();
+                if (waiting_ || failed_) { readyToSave_ = false; return; }
             } else {
                 overWriteConfirm_ = true;
             }
@@ -212,8 +222,15 @@ public:
     const char* name() const override { return "save"; }
 
 private:
+    // GAME: after a successful saveGame: leave the menu, or keep it while an async write runs / on its failure.
+    void finishWhenWritten() {
+        const SaveWrite w = game.pollSave();
+        waiting_ = w == SaveWrite::Busy;
+        failed_ = w == SaveWrite::Failed;
+        if (w == SaveWrite::Ok) game.setGameState(GameState::GameLoop);
+    }
     std::vector<SaveSlot> slots_;
-    bool listed_ = false, failed_ = false;
+    bool listed_ = false, failed_ = false, waiting_ = false;
     bool confirmDelete_ = false, readyToSave_ = false, readyToSaveOver_ = false, overWriteConfirm_ = false;
 };
 

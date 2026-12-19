@@ -12,6 +12,7 @@ struct PerfStats {
     uint32_t window = 0;        // frames in the ring (avg / 1% low / jitter come from these)
     double avgMs = 0, onePctLowMs = 0;  // onePctLowMs: mean of the slowest 1% of the window (>= 1 frame)
     double worstMs = 0;         // all-time worst frame
+    double p99Ms = 0;           // FW: 99th percentile of the ring window (n < 100 frames: the window's worst)
     double jitterMs = 0;        // mean |dt[i] - dt[i-1]| over the window (pacing evenness; 0 = perfectly even)
     uint64_t over16_7 = 0, over25 = 0, over33_3 = 0;  // all-time counts of frames slower than 16.7 / 25 / 33.3 ms
     uint32_t workWindow = 0;    // samples of per-frame WORK time (Update+Draw CPU, before Present); 0 = not recorded

@@ -1,13 +1,27 @@
 // tree_reveal (port's own, K27): front trees see-through inside a fixed circle around the player. reveal = (centre x,
-// y, radius, soft rim) in target pixels; revealOn = 0..1 alpha of the effect (0 = the plain sprite).
+// y, radius, soft rim) in target pixels; revealOn = 0..1 alpha of the effect (0 = the plain sprite). clipA / clipB =
+// the same four numbers for the circles around the tent and the shop: nothing is see-through outside them.
+// Perf (treeperf): from the radius out the factor is exactly 1, so those pixels (most of a tree) skip the circle math.
 float4 main(float2 vUv : TEXCOORD0, float4 vCol : COLOR, float2 vPix : TEXCOORD1,
-            uniform sampler2D uTex, uniform float4 reveal, uniform float revealOn) : COLOR {
+            uniform sampler2D uTex, uniform float4 reveal, uniform float revealOn,
+            uniform float4 clipA, uniform float4 clipB) : COLOR {
     float4 c = tex2D(uTex, vUv) * vCol;
     float dx = vPix.x - reveal.x;
     float dy = vPix.y - reveal.y;
-    float len = sqrt(dx * dx + dy * dy);
-    float t = saturate((len - (reveal.z - reveal.w)) / reveal.w);
-    t = t * t * (3.0 - 2.0 * t);
-    c.w = c.w * (1.0 - revealOn * (1.0 - t));
+    float d2 = dx * dx + dy * dy;
+    if (d2 < reveal.z * reveal.z) {
+        float t = saturate((sqrt(d2) - (reveal.z - reveal.w)) / reveal.w);
+        t = t * t * (3.0 - 2.0 * t);
+        float ax = vPix.x - clipA.x;
+        float ay = vPix.y - clipA.y;
+        float a = saturate((sqrt(ax * ax + ay * ay) - (clipA.z - clipA.w)) / clipA.w);
+        a = a * a * (3.0 - 2.0 * a);
+        float bx = vPix.x - clipB.x;
+        float by = vPix.y - clipB.y;
+        float b = saturate((sqrt(bx * bx + by * by) - (clipB.z - clipB.w)) / clipB.w);
+        b = b * b * (3.0 - 2.0 * b);
+        float inside = max(1.0 - a, 1.0 - b);
+        c.w = c.w * (1.0 - revealOn * inside * (1.0 - t));
+    }
     return c;
 }

@@ -1,4 +1,5 @@
 #include "save_store.h"
+#include "../safe_file.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -198,11 +199,14 @@ bool write_text(const std::string& path, const std::string& s) {
 }
 
 // "key\tvalue\n" lines (keys and values must not contain tabs or newlines).
-std::map<std::string, std::string> read_kv(const std::string& path) {
+// FW: *failed = the file is there but could not be read: the caller must not rewrite it from this (empty) map
+std::map<std::string, std::string> read_kv(const std::string& path, bool* failed = 0) {
     std::map<std::string, std::string> kv;
-    std::vector<uint8_t> raw;
-    if (!read_file(path, raw)) return kv;
-    std::string s(raw.begin(), raw.end());
+    std::string s;
+    const safefile::Status st = safefile::read(path, s);
+    if (failed) *failed = st == safefile::FAILED;
+    if (st == safefile::FAILED && g_logger) g_logger(("save store: cannot read " + path).c_str());
+    if (st != safefile::OK) return kv;
     size_t pos = 0;
     while (pos < s.size()) {
         size_t nl = s.find('\n', pos);
@@ -255,15 +259,18 @@ public:
                    bool knownGood) {
         if (!write_file(path("c_", id, ".bin"), content.empty() ? 0 : &content[0], content.size())) return false;
         if (!write_file(path("c_", id, ".sum"), summary.empty() ? 0 : &summary[0], summary.size())) return false;
-        std::map<long long, int> idx = index();
+        bool failed = false;
+        std::map<long long, int> idx = index(&failed);
         idx[id] = 0;
-        if (!write_index(idx)) return false;
+        if (!failed && !write_index(idx)) return false;
         if (knownGood && !write_file(path("e_", id, ".bin"), content.empty() ? 0 : &content[0], content.size()))
             return false;
-        return true;
+        return !failed;
     }
     bool DeleteSave(uint32_t id) {
-        std::map<long long, int> idx = index();
+        bool failed = false;
+        std::map<long long, int> idx = index(&failed);
+        if (failed) return false;
         if (idx.find(id) == idx.end()) return true; // UPDATE of no row
         idx[id] = 1;
         return write_index(idx);
@@ -276,7 +283,9 @@ public:
         return true;
     }
     bool SetMiscInt(const char* key, int32_t value) {
-        std::map<std::string, std::string> kv = read_kv(dir_ + "/misc.txt");
+        bool failed = false;
+        std::map<std::string, std::string> kv = read_kv(dir_ + "/misc.txt", &failed);
+        if (failed) return false;
         kv[key] = itos(value);
         return write_kv(dir_ + "/misc.txt", kv);
     }
@@ -288,7 +297,9 @@ public:
         return true;
     }
     bool SetTutorialKey(uint32_t id, const char* key) {
-        std::map<std::string, std::string> kv = read_kv(path("d_", id, ".txt"));
+        bool failed = false;
+        std::map<std::string, std::string> kv = read_kv(path("d_", id, ".txt"), &failed);
+        if (failed) return false;
         kv[key] = "1";
         return write_kv(path("d_", id, ".txt"), kv);
     }
@@ -300,7 +311,9 @@ public:
         return true;
     }
     bool AddResourceSeen(uint32_t id, int resource) {
-        std::map<std::string, std::string> kv = read_kv(path("d_", id, ".txt"));
+        bool failed = false;
+        std::map<std::string, std::string> kv = read_kv(path("d_", id, ".txt"), &failed);
+        if (failed) return false;
         std::map<std::string, std::string>::iterator it = kv.find("a");
         if (it == kv.end()) kv["a"] = "0";
         else it->second = itos(strtoll(it->second.c_str(), 0, 10) | (long long)(int32_t)(1u << resource));
@@ -314,7 +327,9 @@ public:
         return true;
     }
     bool SetInputBinding(const char* bindingId, const char* p) {
-        std::map<std::string, std::string> kv = read_kv(dir_ + "/bindings.txt");
+        bool failed = false;
+        std::map<std::string, std::string> kv = read_kv(dir_ + "/bindings.txt", &failed);
+        if (failed) return false;
         kv[bindingId] = p;
         return write_kv(dir_ + "/bindings.txt", kv);
     }
@@ -324,9 +339,9 @@ private:
     std::string path(const char* prefix, uint32_t id, const char* ext) const {
         return dir_ + "/" + prefix + itos(id) + ext;
     }
-    std::map<long long, int> index() const {
+    std::map<long long, int> index(bool* failed = 0) const {
         std::map<long long, int> idx;
-        std::map<std::string, std::string> kv = read_kv(dir_ + "/index.txt");
+        std::map<std::string, std::string> kv = read_kv(dir_ + "/index.txt", failed);
         for (std::map<std::string, std::string>::const_iterator it = kv.begin(); it != kv.end(); ++it)
             idx[strtoll(it->first.c_str(), 0, 10)] = (int)strtol(it->second.c_str(), 0, 10);
         if (idx.empty()) scan(idx);

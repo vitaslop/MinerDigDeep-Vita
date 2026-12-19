@@ -9,6 +9,8 @@ namespace xna {
 class Texture2D {
 public:
     Texture2D(int w, int h, const uint8_t* rgba = nullptr);
+    // FW: BME2-TEXTURE-PRELOAD. Same, but the caller already scanned the alpha (Opaque() = all alpha 255): skips the per-pixel scan.
+    Texture2D(int w, int h, const uint8_t* rgba, bool opaque);
     // FW: precompressed DXT (fmt 1 = DXT1, 5 = DXT5; bytes = all mips packed, largest first). Check Handle() != 0 (backend may not support it).
     Texture2D(int w, int h, int fmt, const uint8_t* data, size_t bytes, int mips);
     // FW: WEAR-ALLOC. No pixels and no zero fill (Backend::CreateTextureUninit): contents are undefined until SetData covers every texel.
@@ -40,11 +42,15 @@ protected:
 
 class RenderTarget2D : public Texture2D {
 public:
-    RenderTarget2D(int w, int h);
+    // FW: FW-RT-DEPTH. XNA 4.0's preferredDepthFormat (no device / mipMap / SurfaceFormat parameters here).
+    RenderTarget2D(int w, int h, DepthFormat depth = DepthFormat::None);
     ~RenderTarget2D() override;
     uint32_t TargetHandle() const { return target_; }
+    // XNA DepthStencilFormat: what the target really has (None if the backend could not attach one).
+    DepthFormat DepthStencilFormat() const { return depth_; }
 private:
     uint32_t target_ = 0;
+    DepthFormat depth_ = DepthFormat::None;
 };
 
 // GraphicsDevice subset: current render target, clear, back buffer size.
@@ -60,7 +66,16 @@ public:
     }
     static int BackBufferWidth() { return GetBackend()->BackBufferWidth(); }
     static int BackBufferHeight() { return GetBackend()->BackBufferHeight(); }
+    // FW: FW-SCISSOR-RECT. XNA RasterizerState.ScissorTestEnable / GraphicsDevice.ScissorRectangle. Off by default; opt-in.
+    // Pending draws are flushed first so the old state applies to them.
+    static void SetScissorTestEnable(bool on) { FlushDraws(); scissorOn_ = on; ApplyScissor(); }
+    static bool ScissorTestEnable() { return scissorOn_; }
+    static void SetScissorRectangle(const Rectangle& r) { FlushDraws(); scissorRect_ = r; ApplyScissor(); }
+    static Rectangle ScissorRectangle() { return scissorRect_; }
 private:
+    static void ApplyScissor() { GetBackend()->SetScissor(scissorOn_, scissorRect_.X, scissorRect_.Y, scissorRect_.Width, scissorRect_.Height); }
+    static bool scissorOn_;
+    static Rectangle scissorRect_;
     static RenderTarget2D* current_;
 };
 

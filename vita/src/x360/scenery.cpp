@@ -91,24 +91,29 @@ bool Scenery::LoadXml(const std::string& xml, std::string* err) {
 }
 
 void Scenery::ResetLeaves() { g_leafPositions.clear(); }
+// GAME: the 40 leaf offsets are a shared static list (Random(998), the same every time). A game loaded from a save builds its
+// trees through the reader constructor, so it must fill the list too, or those trees draw no leaves (12-13 regression).
+static void fillLeafPositions() {
+    if (!g_leafPositions.empty()) return;
+    Random360 random(998);
+    for (int i = 0; i < 40; i++) {
+        float num = (float)(random.NextDouble() * 240.0);
+        float num2 = (float)(random.NextDouble() * 3.14159 * 2.0);
+        g_leafPositions.push_back(xna::Vector2((float)(std::sin((double)num2) * (double)num),
+                                               (float)(std::cos((double)num2) * (double)num)));
+    }
+}
 
 Scenery::Scenery(SceneryType type, bool inFront) {
     type_ = type;
     drawInFront_ = inFront;
-    if (g_leafPositions.empty()) {
-        Random360 random(998);
-        for (int i = 0; i < 40; i++) {
-            float num = (float)(random.NextDouble() * 240.0);
-            float num2 = (float)(random.NextDouble() * 3.14159 * 2.0);
-            g_leafPositions.push_back(xna::Vector2((float)(std::sin((double)num2) * (double)num),
-                                                   (float)(std::cos((double)num2) * (double)num)));
-        }
-    }
+    fillLeafPositions();
     setup();
 }
 
 Scenery::Scenery(xna::BinaryReader& r) {
     loadData(r);
+    fillLeafPositions();
     setup();
 }
 
@@ -204,16 +209,30 @@ void main(float2 aPos, float2 aUv, float4 aCol,
 }
 )CG";
 const char* const kFragSrc = R"CG(// tree_reveal (port's own, K27): front trees see-through inside a fixed circle around the player. reveal = (centre x,
-// y, radius, soft rim) in target pixels; revealOn = 0..1 alpha of the effect (0 = the plain sprite).
+// y, radius, soft rim) in target pixels; revealOn = 0..1 alpha of the effect (0 = the plain sprite). clipA / clipB =
+// the same four numbers for the circles around the tent and the shop: nothing is see-through outside them.
+// Perf (treeperf): from the radius out the factor is exactly 1, so those pixels (most of a tree) skip the circle math.
 float4 main(float2 vUv : TEXCOORD0, float4 vCol : COLOR, float2 vPix : TEXCOORD1,
-            uniform sampler2D uTex, uniform float4 reveal, uniform float revealOn) : COLOR {
+            uniform sampler2D uTex, uniform float4 reveal, uniform float revealOn,
+            uniform float4 clipA, uniform float4 clipB) : COLOR {
     float4 c = tex2D(uTex, vUv) * vCol;
     float dx = vPix.x - reveal.x;
     float dy = vPix.y - reveal.y;
-    float len = sqrt(dx * dx + dy * dy);
-    float t = saturate((len - (reveal.z - reveal.w)) / reveal.w);
-    t = t * t * (3.0 - 2.0 * t);
-    c.w = c.w * (1.0 - revealOn * (1.0 - t));
+    float d2 = dx * dx + dy * dy;
+    if (d2 < reveal.z * reveal.z) {
+        float t = saturate((sqrt(d2) - (reveal.z - reveal.w)) / reveal.w);
+        t = t * t * (3.0 - 2.0 * t);
+        float ax = vPix.x - clipA.x;
+        float ay = vPix.y - clipA.y;
+        float a = saturate((sqrt(ax * ax + ay * ay) - (clipA.z - clipA.w)) / clipA.w);
+        a = a * a * (3.0 - 2.0 * a);
+        float bx = vPix.x - clipB.x;
+        float by = vPix.y - clipB.y;
+        float b = saturate((sqrt(bx * bx + by * by) - (clipB.z - clipB.w)) / clipB.w);
+        b = b * b * (3.0 - 2.0 * b);
+        float inside = max(1.0 - a, 1.0 - b);
+        c.w = c.w * (1.0 - revealOn * inside * (1.0 - t));
+    }
     return c;
 }
 )CG";
@@ -256,30 +275,73 @@ void Scenery::draw(xna::SpriteBatch& sb, xna::Vector2 camera, xna::Vector2 camer
             const float y0 = val.Y - 240.0f - lw, y1 = val.Y + (float)trunk->Height();
             reveal = treefade::distToRect(tf.center, x0, y0, x1 - x0, y1 - y0) < treefade::kRadius;
         }
-        if (reveal) {
-            sb.End();
-            sb.Begin(xna::SpriteSortMode::Deferred, xna::BlendMode::Alpha, sceneryEnv.view, tf.effect);
-        }
         if (trunk) {
+            const bool drawLeaves = leaves && val.Y + (float)trunk->Height() >= 0.0f;
+            const float num2 = ((float)std::sin((double)((float)sceneryEnv.totalTimeMS * 0.0007f)) + 0.7853975f) * 0.2f - 0.5f;
+            const int nLeaves = drawLeaves ? (int)g_leafPositions.size() : 0;
+            const float lx0 = val.X + (float)(trunk->Width() / 2);  // the leaves' pivot base (val.X below)
+            // GAME: treeperf: only the run of draws (trunk = 0, then the leaves in draw order) whose quad comes within the
+            // reveal circle AND a building circle goes through the effect; outside both its factor is exactly 1, so
+            // the rest draws plain with the same pixels, in the same order and the same number of batch switches.
+            int first = -1, last = -1;
+            if (reveal) {
+                const float m = 4.0f;  // logic px of slack for vertex rounding / pixel centres
+                const xna::Vector2 c = tf.center;
+                auto needs = [&](float dr, float da, float db) {
+                    return dr < treefade::kRadius + m && (da < tf.clip[0][2] + m || db < tf.clip[1][2] + m);
+                };
+                const xna::Vector2 ca(tf.clip[0][0], tf.clip[0][1]), cb(tf.clip[1][0], tf.clip[1][1]);
+                const float tw = (float)trunk->Width(), th = (float)trunk->Height();
+                if (needs(treefade::distToRect(c, val.X, val.Y, tw, th), treefade::distToRect(ca, val.X, val.Y, tw, th),
+                          treefade::distToRect(cb, val.X, val.Y, tw, th))) first = last = 0;
+                if (nLeaves > 0) {
+                    float cs = 1.0f, sn = 0.0f;  // as SpriteBatch::verts
+                    if (num2 != 0.0f) { cs = (float)std::cos((double)num2); sn = (float)std::sin((double)num2); }
+                    const float w = (float)leaves->Width(), h = (float)leaves->Height();
+                    const float ox = (float)(leaves->Width() / 2), oy = 10.0f;
+                    for (int i = nLeaves - 1, k = 1; i >= 0; i--, k++) {
+                        const float px = (float)((int)lx0 + (int)g_leafPositions[i].X);
+                        const float py = (float)((int)val.Y + (int)g_leafPositions[i].Y);
+                        auto d = [&](xna::Vector2 p) {  // p in the leaf's unrotated frame vs its source rect
+                            const float dx = p.X - px, dy = p.Y - py;
+                            return treefade::distToRect(xna::Vector2(dx * cs + dy * sn + ox, -dx * sn + dy * cs + oy), 0.0f,
+                                                        0.0f, w, h);
+                        };
+                        if (needs(d(c), d(ca), d(cb))) {
+                            if (first < 0) first = k;
+                            last = k;
+                        }
+                    }
+                }
+            }
+            auto toEffect = [&](int k) {
+                if (k != first) return;
+                sb.End();
+                sb.Begin(xna::SpriteSortMode::Deferred, xna::BlendMode::Alpha, sceneryEnv.view, tf.effect);
+            };
+            auto toPlain = [&](int k) {
+                if (k != last) return;
+                sb.End();
+                sb.Begin(xna::SpriteSortMode::Deferred, xna::BlendMode::Alpha, sceneryEnv.view);
+            };
+            toEffect(0);
             sb.Draw(trunk, val, sprite_.getColour());
-            if (leaves && val.Y + (float)trunk->Height() >= 0.0f) {
-                float num2 = ((float)std::sin((double)((float)sceneryEnv.totalTimeMS * 0.0007f)) + 0.7853975f) * 0.2f - 0.5f;
+            toPlain(0);
+            if (drawLeaves) {
                 xna::Rectangle value(0, 0, leaves->Width(), leaves->Height());
                 xna::Rectangle val2(0, 0, leaves->Width(), leaves->Height());
-                val.X += (float)(trunk->Width() / 2);
-                for (int i = (int)g_leafPositions.size() - 1; i >= 0; i--) {
+                val.X = lx0;
+                for (int i = nLeaves - 1, k = 1; i >= 0; i--, k++) {
                     xna::SpriteEffects fx = i > (int)g_leafPositions.size() / 2 ? xna::SpriteEffects_FlipHorizontally
                                                                                  : xna::SpriteEffects_None;
                     val2.X = (int)val.X + (int)g_leafPositions[i].X;
                     val2.Y = (int)val.Y + (int)g_leafPositions[i].Y;
+                    toEffect(k);
                     sb.Draw(leaves, val2, &value, sprite_.getColour(), num2,
                             xna::Vector2((float)(leaves->Width() / 2), 10.0f), fx, 0.0f);
+                    toPlain(k);
                 }
             }
-        }
-        if (reveal) {
-            sb.End();
-            sb.Begin(xna::SpriteSortMode::Deferred, xna::BlendMode::Alpha, sceneryEnv.view);
         }
     } else {
         sprite_.draw(sb, val, xna::SpriteEffects_None);

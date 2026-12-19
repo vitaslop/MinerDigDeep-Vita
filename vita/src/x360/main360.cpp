@@ -16,6 +16,8 @@
 #include "../xgc/mdd_guide.h"
 #include "../game_select.h"
 #include "x360/autoplay.h"
+#include <algorithm>
+#include <vector>
 #include "x360/boot_text.h"
 #include "x360/dense_plan.h"
 #include "x360/conv/xma_audio.h"
@@ -474,6 +476,10 @@ int main360(void) {
     bool planFailed = false;
     g_planMode = planMode;
     const bool verboseLog = planMode || sw("switch_log");  // FW: per-second log lines only on request
+    // FW: switch_360_cleanrun = release-equivalent proof run (Monitor rule 12-15): no per-frame logs, shots, perf files or
+    // GPU sync; frame intervals go to a static buffer, one summary line at exit. clean=1 only if no instrumentation switch is set too.
+    const bool clean = sw("switch_360_cleanrun") && !planMode && !sw("switch_log") && !sw("switch_360_gltiming") &&
+                       !sw("switch_360_gpufinish") && !sw("switch_360_qsweep") && !sw("switch_360_synclog");
     if (planMode) {
         sceIoRemove(LOG_PATH("plan_last.txt"));
         sceIoRename(LOG_PATH("plan.txt"), LOG_PATH("plan_last.txt"));
@@ -596,6 +602,7 @@ int main360(void) {
     cfg.rtFlipV = rtFlip;
     cfg.lightExact = sw("switch_360_lightexact");  // original lantern shader path; default is the cheap alpha-disc light (K17)
     cfg.music = !noMusic && !noAudio;
+    cfg.asyncSave = !sw("switch_360_syncsave");  // FW: save-file write off the game thread; the switch = the old blocking write
     // K16 A/B switches (all exact; defaults on): batch merging, tile grouping by texture, lantern clip to the lit box.
     cfg.mergeBatches = !sw("switch_360_nomerge");
     cfg.groupTiles = !sw("switch_360_nogroup");
@@ -677,7 +684,11 @@ int main360(void) {
     x360::setGameVersionPath(planMode ? (planRoot + "/game_version.cfg").c_str() : SAVE_PATH("game_version.cfg"));
     // GAME: L1k main-menu "Play PC version (extra)": only with the PC game's pack; writes game_version.cfg
     // (game_version=pc + one-shot next=pc), the menu then leaves through ExitGame and the end of main360 relaunches.
-    hooks.pcAvailable = []() { return file_exists(DATA_DIR "pack/pack.json"); };
+    // FW: stat the card once, not on every pause-menu build
+    hooks.pcAvailable = []() {
+        static const bool ok = file_exists(DATA_DIR "pack/pack.json");
+        return ok;
+    };
     hooks.switchToPc = [](x360::Minor&) {
         if (g_planMode) { logf_("plan mode: switch to pc ignored (nothing is written)"); return; }  // DP1 save safety
         const bool ok = game_select::request_switch(SAVE_PATH("game_version.cfg"), true);
@@ -786,6 +797,7 @@ int main360(void) {
     std::string perfScene;
     int perfSkip = 0;
     const auto perfFlush = [&](const char* why) {
+        if (clean) return;  // clean run: no perf file writes
         if (perf.Stats().frames < 120) return;  // too short to mean anything
         char label[160];
         snprintf(label, sizeof label, "build=rel2 scene=%s q=%d/%d %s", perfScene.c_str(), game.quality(), adv.maxLevel, why);
@@ -799,8 +811,11 @@ int main360(void) {
               lp[1] - lp[0], lp[2] - lp[1], lp[3] - lp[2], lp[4] - lp[3], lp[5] - lp[4], lp[6] - lp[5], lp[7] - lp[6],
               lp[8] - lp[7], lp[9] - lp[8], lp[9] - lp[0], vs.decodeMs, vs.texUploadMs, vs.texUploads);
     }
+    static float cleanMs[108000];  // clean run: frame intervals (30 min at 60 fps), dumped once at exit
+    unsigned cleanN = 0;
     unsigned slowLines = 0;  // K19 per-frame lines: the first 5 frames and slow ones (capped)
     log_start(syncLog);
+    if (clean) { logf_("[run] clean=1"); printf("[run] clean=1\n"); }
     logf_("log: %s start_rc=0x%x", g_logAsync ? "async (mdd_log thread, 100 ms batches)" : "sync (per-line fflush)",
           (unsigned)g_logStartRc);
     // GAME: perf2 measurements (one line each) that decide items 5 and 7: what a timer call and a card stat cost here.
@@ -920,8 +935,8 @@ int main360(void) {
             xna::VitaInvalidateGlCache();
         }
         if (backend.demo) backend.demoFrame++;
-        if (ioPollOn ? __sync_bool_compare_and_swap(&g_pollShotReq, 1, 2)
-                     : (pollFiles && file_exists(LOG_PATH("screenshot_request")))) {
+        if (!clean && (ioPollOn ? __sync_bool_compare_and_swap(&g_pollShotReq, 1, 2)
+                     : (pollFiles && file_exists(LOG_PATH("screenshot_request"))))) {
             const unsigned long long s0 = sceKernelGetProcessTimeWide();
             write_screenshot();
             xna::VitaInvalidateGlCache();  // external GL use
@@ -941,7 +956,7 @@ int main360(void) {
         if (game.lastLitMs[0] > beatLitClearMax) beatLitClearMax = game.lastLitMs[0];
         unsigned long long t1 = sceKernelGetProcessTimeWide();
         unsigned long long shotUs = 0;  // capture time inside this frame (not part of the scene's statistics)
-        if (planMode && planOpen && apf.sceneLast && !planNoshot) {  // DP1: the scene's last frame
+        if (!clean && planMode && planOpen && apf.sceneLast && !planNoshot) {  // DP1: the scene's last frame
             const std::string path = mdd_xgc::log_path(x360::dense_plan::shotRelPath(planStep).c_str());
             const unsigned long long s0 = sceKernelGetProcessTimeWide();
             write_screenshot(path.c_str());
@@ -951,7 +966,7 @@ int main360(void) {
             perf.Pause();
             logf_("x360 plan: shot %s (frame %llu)", path.c_str(), frame);
         }
-        for (const std::string& n : apf.shots) {  // after t1: a capture is not counted as work
+        if (!clean) for (const std::string& n : apf.shots) {  // after t1: a capture is not counted as work
             std::string path = mdd_xgc::log_path("shot_") + n + ".bmp";
             const unsigned long long s0 = sceKernelGetProcessTimeWide();
             write_screenshot(path.c_str());
@@ -969,7 +984,8 @@ int main360(void) {
         vglSwapBuffers(GL_FALSE);
         const unsigned long long ts = sceKernelGetProcessTimeWide();
         // GAME: S1 under autoplay every missed vblank (>20 ms) is logged, to place the dig start's slow frames
-        if (frame < 5 || ((ts - t0) > (autoplayOn ? 20000u : 40000u) && slowLines < 300)) {
+        // Under autoplay the whole frame interval counts, as slowFrames does: gap = time spent before t0.
+        if (!clean && (frame < 5 || ((ts - (autoplayOn ? lastFrame : t0)) > (autoplayOn ? 20000u : 40000u) && slowLines < 300))) {
             // K19: where a slow frame went. gl = time inside the backend's GL calls (bind / state+uniforms / draw /
             // clear); parts = Minor::Draw's world, menu, fader, flush; sections = drawGame's lit .. gui.
             slowLines++;
@@ -981,21 +997,22 @@ int main360(void) {
                   "draw=%.1f clear=%.1f batches=%u max=%.1f slow=%u new_combos=%u | parts world=%.1f menu=%.1f "
                   "fader=%.1f flush=%.1f | lit=%.1f dirt=%.1f lamp=%.1f scene=%.1f gui=%.1f state=%s | "
                   "litpass rt_clear=%.1f full=%.1f mask=%.1f rt_flush=%.1f bb_clear=%.1f comp=%.1f gpu_tail=%.1f | "
-                  "audio_beat avg=%.3f max=%.2f",
+                  "audio_beat avg=%.3f max=%.2f gap=%.1f",
                   frame, (ta - t0) / 1000.0, (tu - ta) / 1000.0, contentOk ? (t1 - tu) / 1000.0 : 0.0,
                   (ts - t1) / 1000.0, vs.bindMs, vs.setupMs, vs.drawMs, vs.clearMs, vs.batches, vs.maxBatchMs,
                   vs.slowBatches, vs.newCombos, dp[0], dp[1], dp[2], dp[3], sc[0], sc[1], sc[2], sc[3], sc[4],
                   x360::gameStateName(game.getGameState()), lm[0], lm[1], lm[2], lm[3], lm[4], lm[5], gpuTailMs,
-                  beatAudioMs / (beatFrames + 1), beatAudioMax);
+                  beatAudioMs / (beatFrames + 1), beatAudioMax, (t0 - lastFrame) / 1000.0);
         }
         double work = (t1 - t0) / 1000.0;
         beatWorkMs += work;
         if (work > beatMaxMs) beatMaxMs = work;
         unsigned long long now = sceKernelGetProcessTimeWide();
+        if (clean && cleanN < sizeof cleanMs / sizeof cleanMs[0]) cleanMs[cleanN++] = (now - lastFrame) / 1000.0f;
         if (now - lastFrame > 20000) slowFrames++;  // a frame longer than 20 ms = a missed vblank (caught up by steps)
         lastFrame = now;
         if (planOpen) planStats.addFrame(now, work, contentOk ? (t1 - tu) / 1000.0 : 0.0, shotUs);
-        if (autoplayOn &&
+        if (autoplayOn && !clean &&
             apStats.addFrame(now, work, contentOk ? (t1 - tu) / 1000.0 : 0.0, backend.batches - b0, backend.quads - q0)) {
             const x360::Player* p = game.player.get();
             char tail[200];
@@ -1059,10 +1076,21 @@ int main360(void) {
             lastBeat = now;
         }
     }
+    game.joinSave();  // FW: the exit and relaunch below skip destructors: finish a pending save write first
     if (planMode) {  // GAME: DP1: the last scene ends with the loop
         planEndScene();
         plan_log(x360::dense_plan::planEndLine());
         if (g_planLog) { fclose(g_planLog); g_planLog = nullptr; }
+    }
+    if (clean && cleanN > 0) {  // one summary line for the whole run
+        std::vector<float> v(cleanMs, cleanMs + cleanN);
+        std::sort(v.begin(), v.end());
+        double sum = 0; unsigned h17 = 0, h33 = 0;
+        for (float m : v) { sum += m; if (m > 16.8f) h17++; if (m > 33.4f) h33++; }
+        logf_("x360 clean fps=%.2f p99=%.2f worst=%.2f hitch17=%u hitch33=%u frames=%u", 1000.0 * v.size() / sum,
+              v[(size_t)((v.size() - 1) * 0.99)], v.back(), h17, h33, cleanN);
+        for (unsigned i = 0; i < cleanN; i++)  // where the >33 ms frames are, printed only at exit
+            if (cleanMs[i] > 33.4f) logf_("x360 clean spike frame=%u ms=%.2f", i, cleanMs[i]);
     }
     perfFlush("exit");
     backend.SetVibration(0, 0.0f, 0.0f);  // a pad must not keep rumbling after the game quits

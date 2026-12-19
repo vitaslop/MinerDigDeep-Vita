@@ -22,5 +22,5 @@ it. This is a derivative work made without the authors' permission; it will be t
 - Tested on one retail Vita (3.65) only.
 - Short stretches at about 50 fps on the surface; saving and loading pause for up to half a second.
 - Music can slow down or loop wrongly after going down into the mine.
-- Lantern light also darkens the big tree on the surface.
+- The see-through patch in the trees near the tent and shop (a port addition, not the lantern) cannot be turned off yet.
 - The PC version does not match the original in every detail.

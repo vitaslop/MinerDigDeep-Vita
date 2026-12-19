@@ -27,7 +27,14 @@ inline bool in_collection() {
 inline const std::string& save_dir() {
     static const std::string dir = [] {
 #ifdef __vita__
-        const std::string p = in_collection() ? xna::vita::profile_save_dir("ux0:data/xcc", "mdd") : "";   // "" = default profile
+        // FW: profile_save_lookup tells "default profile" from "profile file unreadable" (FW-MDD-PROFILEDIR).
+        std::string p;   // "" = default profile
+        if (in_collection()) {
+            const xna::vita::ProfileSave r = xna::vita::profile_save_lookup("ux0:data/xcc", "mdd", p);
+            printf("[profile] lookup=%d dir=%s\n", (int)r, p.c_str());
+            // Error: never fall back to the default save folder; use a throwaway folder so no real save is touched.
+            if (r == xna::vita::ProfileSave::Error) { sceIoMkdir("ux0:data/xcc", 0777); sceIoMkdir("ux0:data/xcc/mdd", 0777); sceIoMkdir("ux0:data/xcc/mdd/profile_error", 0777); return std::string("ux0:data/xcc/mdd/profile_error/"); }
+        }
         if (p.empty()) return std::string(MDD_DATA_ROOT "/");
         sceIoMkdir(p.substr(0, p.rfind('/')).c_str(), 0777);
         sceIoMkdir(p.c_str(), 0777);
