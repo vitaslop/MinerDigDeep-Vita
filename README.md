@@ -3,6 +3,12 @@
 Unofficial fan-made port of *Miner Dig Deep* (Xbox Live Indie Games) to the PS Vita. **No game files are included**: you
 need your own copy of the game. Not affiliated with or endorsed by the game's developers.
 
+## New features
+- Plays the Xbox 360 version from your own game file; the Vita converts it on the first start.
+- Optional extra: the Steam (PC) version, started from the Steam button on the LiveArea page.
+- LiveArea: the game's title art on the start button and a small Steam button at the bottom right.
+- Saving no longer runs on the game thread (in the source; not yet measured on the Vita).
+
 ## What you need
 - A PS Vita with HENkaku / Ensō (tested on firmware 3.65, one Vita).
 - `libshacccg.suprx` in `ur0:data/` (the usual shader compiler file many homebrew need; the
@@ -74,4 +80,6 @@ into the code as it is in the original. No game files, textures or sound are dis
 game's character and the Steam logo, which belong to their owners. The GPL licence of this port does not cover any of the
 original game's text or artwork.
 
-Provided as is, without warranty; use at your own risk. The code was written with AI assistance (Claude Code).
+Provided as is, without warranty; use at your own risk.
+
+Made with heavy use of AI: most of the code was written by AI tools under human direction.
