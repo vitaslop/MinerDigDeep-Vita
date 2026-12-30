@@ -1,7 +1,9 @@
 // FW: audio. See xna/ogg.h. Resampling and chunk-edge handling follow the TMF OggMusic (the edge-sample fix is kept).
 #define STB_VORBIS_HEADER_ONLY
 #include "../../third_party/stb_vorbis/stb_vorbis.c"
+#include "../include/xna/heap_fit.h"
 #include "../include/xna/ogg.h"
+#include "../../shared/xna_kernels/xk_ogg.h"   // chunk refill and resampling, shared with the transpiler's OggMusic
 
 namespace xna {
 
@@ -12,6 +14,9 @@ bool DecodeOggMemory(const uint8_t* data, size_t size, std::vector<int16_t>* pcm
     stb_vorbis_info i = stb_vorbis_get_info(v);
     if (i.channels != 1 && i.channels != 2) { stb_vorbis_close(v); return false; }
     pcm->clear();
+    unsigned total = stb_vorbis_stream_length_in_samples(v);   // C15: one allocation instead of repeated growth
+    if (total && !HeapFits((size_t)total * (size_t)i.channels * sizeof(int16_t))) { stb_vorbis_close(v); return false; }  // no sound, not the end of the app
+    if (total) pcm->reserve((size_t)total * (size_t)i.channels);
     std::vector<int16_t> buf(4096 * (size_t)i.channels);
     for (;;) {
         int n = stb_vorbis_get_samples_short_interleaved(v, i.channels, buf.data(), (int)buf.size());
@@ -24,24 +29,36 @@ bool DecodeOggMemory(const uint8_t* data, size_t size, std::vector<int16_t>* pcm
     return true;
 }
 
-struct OggStream::Impl {
+struct OggStream::Impl : xk::PcmWindow {
     stb_vorbis* v = nullptr;
     int ch = 2, srcRate = 44100, outRate = 48000;
-    double pos = 0;
     std::vector<int16_t> in;
-    int inFrames = 0;
-    bool eof = false;
     std::vector<uint8_t> file;
+    void Drop() { if (v) stb_vorbis_close(v); v = nullptr; }
 };
 
 OggStream::OggStream() : p_(new Impl) {}
-OggStream::~OggStream() { if (p_->v) stb_vorbis_close(p_->v); delete p_; }
+OggStream::~OggStream() { p_->Drop(); delete p_; }
 
 bool OggStream::Open(const uint8_t* data, size_t size, int outRate) {
-    Impl& s = *p_;
-    s.file.assign(data, data + size);
+    p_->Drop();
+    p_->file.assign(data, data + size);
+    return OpenFile(*p_, outRate);
+}
+bool OggStream::Open(std::vector<uint8_t>&& file, int outRate) {
+    p_->Drop();
+    p_->file = std::move(file);
+    return OpenFile(*p_, outRate);
+}
+bool OggStream::OpenPath(const char* path, int outRate) {
     int err = 0;
-    s.v = stb_vorbis_open_memory(s.file.data(), (int)s.file.size(), &err, nullptr);
+    p_->Drop();
+    p_->v = stb_vorbis_open_filename(path, &err, nullptr);
+    return OpenFile(*p_, outRate);
+}
+bool OggStream::OpenFile(Impl& s, int outRate) {
+    int err = 0;
+    if (!s.v) s.v = stb_vorbis_open_memory(s.file.data(), (int)s.file.size(), &err, nullptr);
     if (!s.v) return false;
     stb_vorbis_info i = stb_vorbis_get_info(s.v);
     s.ch = i.channels; s.srcRate = (int)i.sample_rate; s.outRate = outRate;
@@ -51,35 +68,12 @@ bool OggStream::Open(const uint8_t* data, size_t size, int outRate) {
 
 bool OggStream::Fill() {
     Impl& s = *p_;
-    if (s.eof) return false;
-    int16_t l = s.in[0], r = s.in[1];  // slot 0 keeps the last frame of the previous chunk for edge interpolation; save before decoding
-    if (s.inFrames > 0) { l = s.in[(size_t)(s.inFrames - 1) * 2]; r = s.in[(size_t)(s.inFrames - 1) * 2 + 1]; }
-    int n = stb_vorbis_get_samples_short_interleaved(s.v, 2, s.in.data() + 2, (int)s.in.size() - 2);
-    if (n <= 0) { s.eof = true; return false; }
-    if (s.inFrames > 0) { s.in[0] = l; s.in[1] = r; s.pos -= s.inFrames - 1; }
-    else { s.in[0] = s.in[2]; s.in[1] = s.in[3]; s.pos += 1; }
-    s.inFrames = n + 1;
-    return true;
+    return xk::pcm_fill(s, s.in.data(), (int)s.in.size(), [&s](int16_t* out, int shorts) { return stb_vorbis_get_samples_short_interleaved(s.v, 2, out, shorts); });
 }
 
 size_t OggStream::ReadStereo(int16_t* out, size_t frames) {
     Impl& s = *p_;
-    double step = (double)s.srcRate / (double)s.outRate;
-    size_t n = 0;
-    if (s.inFrames == 0 && !Fill()) return 0;
-    for (; n < frames; n++) {
-        int i0 = (int)s.pos;
-        while (i0 + 1 >= s.inFrames) {
-            if (!Fill()) { if (i0 >= s.inFrames) return n; break; }
-            i0 = (int)s.pos;
-        }
-        int i1 = i0 + 1 < s.inFrames ? i0 + 1 : i0;
-        float f = (float)(s.pos - i0);
-        out[n * 2] = (int16_t)(s.in[(size_t)i0 * 2] + (s.in[(size_t)i1 * 2] - s.in[(size_t)i0 * 2]) * f);
-        out[n * 2 + 1] = (int16_t)(s.in[(size_t)i0 * 2 + 1] + (s.in[(size_t)i1 * 2 + 1] - s.in[(size_t)i0 * 2 + 1]) * f);
-        s.pos += step;
-    }
-    return n;
+    return xk::pcm_read(s, s.in.data(), (double)s.srcRate / (double)s.outRate, out, frames, [this] { return Fill(); });
 }
 
 bool OggStream::Rewind() {

@@ -1,5 +1,6 @@
 // Hand port of D360/Boulder.cs.
 #include "boulder.h"
+#include "x360/devtune.h"
 #include "world.h"
 
 namespace x360 {
@@ -46,7 +47,7 @@ void Boulder::update(float deltaTime, World& world) {  // Boulder.cs 58
     if (velocity.Y * deltaTime > (float)(tileSize / 4)) velocity.Y = (float)(tileSize / 4) / deltaTime;
     if (velocity.Y * deltaTime < (float)(-(tileSize / 4))) velocity.Y = 0.0f - (float)(tileSize / 4) / deltaTime;
     position += velocity * deltaTime;
-    velocity += gravity * deltaTime;
+    velocity += gravity * g_dev.boulder * deltaTime;  // GAME: dev boulder gravity scale
     bool flag = false;
     if (world.objectMapSolidOverlap(*this)) flag = true;
     if (type == BoulderType_Ladder && world.objectMapOverlap(*this, LADDER)) flag = true;

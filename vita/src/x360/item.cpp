@@ -18,7 +18,7 @@ static void set(Item* it, int value, const std::string& name, const std::string&
 }
 
 Item::Item(Items type) {
-    image = itemTextures[(int)type];
+    image = ((int)type >= 0 && (int)type < 128) ? itemTextures[(int)type] : nullptr;  // R3: no out-of-range read
     this->type = type;
     count = 1;
     level = 0;

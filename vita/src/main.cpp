@@ -33,6 +33,7 @@
 #include "game/save_store.h"
 #include "game/dotnet_random.h"
 #include "game/physics_sim.h"
+#include "mdd_awards.h"
 #include "x360/main360.h"
 #include "steam_autoplay.h"
 #include "game_select.h"
@@ -1554,8 +1555,8 @@ static void pcb_progress(const char* stage, int done, int total, void* user) {
     snprintf(line, sizeof line, "%s", stage);
     pcb_screen("Converting game files...", line, total > 0 ? (float)done / total : 0.0f);
 }
-static void pcb_fail(const char* title, const char* line) {
-    for (int i = 0; i < 900; i++) pcb_screen(title, line, -1.0f);   // 15 s at 60 fps
+static void pcb_fail(const char* title, const char* line, const char* below = nullptr) {
+    for (int i = 0; i < 900; i++) pcb_screen(title, line, -1.0f, below);   // 15 s at 60 fps
 }
 // GAME: L2j6 offered once, right after a conversion whose pack was checked and renamed to pack/: delete pcgame/?
 // Keeps the files on Cross and after 30 s (unattended boots go on); only a 2 s Triangle hold deletes.
@@ -1596,7 +1597,8 @@ static bool pc_first_boot_if_needed() {
         if (havePack) return true;
         logf_("pc first boot: no pack and no pcgame/ (*_Data + UnityPlayer.dll)");
         // a new player lands here with no game file at all, or one that is not an Xbox 360 package
-        pcb_fail("Game file not found", "Put 246447906ABC96AE73DA27729287EDBC1531E4A958 in ux0:data/MinerDigDeepVita/");
+        pcb_fail("Game file not found", "Put 246447906ABC96AE73DA27729287EDBC1531E4A958 in ux0:data/MinerDigDeepVita/",
+                 "Steam version: put the game folder in ux0:data/MinerDigDeepVita/pcgame/");
         return false;
     }
     if (force) remove(DATA_DIR "switch_pc_reconvert");   // one shot: a failing run must not loop
@@ -1688,6 +1690,7 @@ int main(int, char**) {
     logf_("stage: render_init");
     bool renderOk = mdd_render::render_init(packDir, W, H);
     logf_("render_init %d", (int)renderOk);
+    mdd_awards::open(+[](const char* l) { logf_("ach: %s", l); }, file_exists(DATA_DIR "switch_ach_test"));   // test switch: separate test unlock folder
     // Test switches (file present = off; default = the original look).
     if (file_exists(DATA_DIR "switch_no_supersample")) mdd_render::render_set_option("supersample", 0);
     if (file_exists(DATA_DIR "switch_no_surface")) mdd_render::render_set_option("surface", 0);
@@ -2058,6 +2061,7 @@ int main(int, char**) {
             mdd_render::LightMask light = { pr.renderPos.x, pr.renderPos.y, pr.lightEnabled ? pr.lightScale : 0.0f };
             FIRST_FRAMES_STEP("world");
             const float simDt = menu ? 0.0f : (dt > 0.1f ? 0.1f : dt);
+            mdd_awards::poll(simDt, g_sim->player, g_inv, g_ss);   // GAME: avatar-award achievements
             wv.surfaceAnim = surface_anim_update(simDt);
             g_tutLight.update(simDt);
             mdd_render::LightMask extra[2] = {};   // tutorial light + the giant crystal's Light (H11a)

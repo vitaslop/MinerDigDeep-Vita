@@ -1,0 +1,14 @@
+{"achievements": [
+  {"key": "first_sale", "name": "Payday", "description": "Sold your first load of resources at the cart.", "howToEarn": "Sell resources at the sell cart.", "gamerScore": 20, "displayBeforeEarned": true, "icon": "icons/first_sale.png"},
+  {"key": "depth_150", "name": "Through the Topsoil", "description": "Dug down to the first barrier.", "howToEarn": "Reach a depth of 150.", "gamerScore": 30, "displayBeforeEarned": true, "icon": "icons/depth_150.png"},
+  {"key": "depth_500", "name": "Deep Digger", "description": "Dug down to the second barrier.", "howToEarn": "Reach a depth of 500.", "gamerScore": 60, "displayBeforeEarned": true, "icon": "icons/depth_500.png"},
+  {"key": "depth_1050", "name": "Beyond the Lifts", "description": "Went deeper than any lift can be built.", "howToEarn": "Reach a depth of 1050.", "gamerScore": 100, "displayBeforeEarned": true, "icon": "icons/depth_1050.png"},
+  {"key": "depth_1430", "name": "Rock Bottom", "description": "Reached the deepest teleporter in the mine.", "howToEarn": "Reach a depth of 1430.", "gamerScore": 150, "displayBeforeEarned": true, "icon": "icons/depth_1430.png"},
+  {"key": "diamond", "name": "Diamond in the Rough", "description": "Dug up a diamond.", "howToEarn": "Collect a diamond.", "gamerScore": 60, "displayBeforeEarned": true, "icon": "icons/diamond.png"},
+  {"key": "gem_trio", "name": "Gem Collector", "description": "Sold an emerald, a ruby and a sapphire.", "howToEarn": "Sell at least one emerald, one ruby and one sapphire.", "gamerScore": 70, "displayBeforeEarned": true, "icon": "icons/gem_trio.png"},
+  {"key": "earn_1m", "name": "Mine Millionaire", "description": "Earned a million in total from selling resources.", "howToEarn": "Earn 1,000,000 money in total.", "gamerScore": 80, "displayBeforeEarned": true, "icon": "icons/earn_1m.png"},
+  {"key": "pickaxe_max", "name": "Master Pickaxe", "description": "Bought the best pickaxe.", "howToEarn": "Upgrade your pickaxe to its top level.", "gamerScore": 100, "displayBeforeEarned": true, "icon": "icons/pickaxe_max.png"},
+  {"key": "drill_first", "name": "Drill Baby Drill", "description": "Bought your first drill.", "howToEarn": "Buy a drill at the shop.", "gamerScore": 40, "displayBeforeEarned": true, "icon": "icons/drill_first.png"},
+  {"key": "light_l3", "name": "Lantern Bearer", "description": "Upgraded your lantern to level 3.", "howToEarn": "Upgrade your lantern to level 3.", "gamerScore": 50, "displayBeforeEarned": true, "icon": "icons/light_l3.png"},
+  {"key": "giant_crystal", "name": "The Giant Crystal", "description": "Found the giant crystal at the end of the mine.", "howToEarn": "Reach the giant crystal.", "gamerScore": 240, "displayBeforeEarned": true, "icon": "icons/giant_crystal.png"}
+]}

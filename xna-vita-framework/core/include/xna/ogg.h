@@ -18,12 +18,15 @@ public:
     OggStream(const OggStream&) = delete;
     OggStream& operator=(const OggStream&) = delete;
     bool Open(const uint8_t* data, size_t size, int outRate);
+    bool Open(std::vector<uint8_t>&& file, int outRate);  // takes the bytes, no second copy (C15)
+    bool OpenPath(const char* path, int outRate);  // reads from the file while playing: for a song that does not fit in memory
     size_t ReadStereo(int16_t* out, size_t frames);  // frames delivered; 0 = end of stream
     bool Rewind();
     bool Seek(uint64_t outFrame);  // position in outRate frames; past the end -> false
 private:
     bool Fill();
     struct Impl;
+    static bool OpenFile(Impl& s, int outRate);
     Impl* p_;
 };
 

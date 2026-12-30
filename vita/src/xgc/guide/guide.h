@@ -18,6 +18,10 @@ typedef struct GuideDraw {
     void (*clip)(void *ctx, int x, int y, int w, int h);           // w = 0: clipping off
     int  (*backdrop)(void *ctx);                                    // frozen 960x544 copy of the frame, or 0 (live screen stays)
     void (*flush)(void *ctx);
+    // FW: optional (NULL = no per-achievement icons, generic tile stays). icon_load: PNG/image file -> texture id (0 = failed, no
+    // sharing with tex_load ids); icon_free_all: releases every id icon_load returned (called when the achievements overlay closes).
+    int  (*icon_load)(void *ctx, const char *path, int *w, int *h);
+    void (*icon_free_all)(void *ctx);
 } GuideDraw;
 
 // Actions the Guide asks the host to do (GuideEnv.action), and asks whether they exist here (GuideEnv.can).
@@ -25,6 +29,9 @@ enum { GA_NONE, GA_DASHBOARD /* leave the game, back to the collection's dashboa
        GA_LIBRARY, GA_THEMES, GA_PICTURES, GA_SETTINGS, GA_TURN_OFF /* exit the app */, GA_SETTING /* arg = GS_* changed */,
        GA_OPENED, GA_CLOSED, GA_FRIENDS, GA_MESSAGES, GA_PARTY /* friends/messages: the loader opens its Community popup (guide_glue.c); party not offered */, GA_ACHIEVE, GA_DOWNLOADS /* the store's Active Downloads */, GA_PROFILE /* Settings > Profile */,
        GA_SIGN_OUT /* X Sign Out: the host's profile chooser (sign in as someone else) */, GA_COUNT };
+
+// FW: GUIDE-QUICKLAUNCH: name of game i from guide.cfg (what GA_LAUNCH's arg indexes when the host gives no game_count); NULL = out of range
+const char *guide_cfg_game_name(int i);
 
 typedef struct GuideEnv {
     void *ctx;                                                      // every member may be NULL
@@ -42,7 +49,15 @@ typedef struct GuideEnv {
     int  (*badge)(void *ctx, int act);                              // count beside GA_FRIENDS / GA_MESSAGES / GA_PARTY rows, < 0 = none
     int  (*gamerpic)(void *ctx, float x, float y, float s, float a);// draws the profile's picture now (screen px); 1 = drawn, 0 = Guide draws its tile
     const char *(*motto)(void *ctx);                                // profile motto, NULL or empty = none
+    // appended 2026-12-18 (FW-GUIDE-ACH-OVERLAY): where the in-game achievement list reads from; NULL = guide.cfg ach_dir / ach_id
+    const char *(*ach_dir)(void *ctx);                              // active profile's achievements folder; NULL/empty = ux0:data/xnafw_profile
+    const char *(*ach_title)(void *ctx);                            // title id (file base name of <dir>/<id>.ach, lists/<id>.json)
 } GuideEnv;
+
+// FW: guide (origin: FW-GUIDE-ACH-OVERLAY) in-game Achievements / Awards list drawn by the Guide itself. Doc: docs/GUIDE_ACH_LOOK.md
+enum { GACH_AUTO /* overlay when the host cannot handle GA_ACHIEVE (default) */, GACH_OFF /* old behaviour: offline box */, GACH_FORCE /* overlay even when the host handles it */ };
+void guide_set_ach_overlay(int mode);   // also guide.cfg: ach_overlay=auto|off|force
+int  guide_show_achievements(int awards);   // 1 = list shown (own modal, needs guide_draw/guide_input), 0 = no data or a box is up
 
 enum { GUIDE_CLOSED, GUIDE_OPENING, GUIDE_OPEN, GUIDE_CLOSING };
 enum { GERA_AUTO, GERA_BLADES, GERA_NXE, GERA_METRO, GERA_COUNT };                       // look (AUTO = follow the dashboard)

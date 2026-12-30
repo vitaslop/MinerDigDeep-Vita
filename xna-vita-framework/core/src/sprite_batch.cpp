@@ -1,7 +1,9 @@
 // FW: core. Origin: miner-dig-deep-vita/vita/src/x360/xna/sprite_batch.cpp (copied; includes rewritten to <xna/...>).
+#include "rot_cache.h"
 #include <xna/sprite_batch.h>
 #include <algorithm>
 #include <cmath>
+#include <xna/lit_sprite.h>
 #include <xna/sprite_font.h>
 
 namespace xna {
@@ -44,13 +46,18 @@ void FlushDraws() {
 static uint32_t pack(Color c) { return (uint32_t)c.R | ((uint32_t)c.G << 8) | ((uint32_t)c.B << 16) | ((uint32_t)c.A << 24); }
 
 void SpriteBatch::Begin(SpriteSortMode sort, BlendMode blend, const Matrix* transform, Effect* effect) {
-    if (begun_) End();
+    if (begun_) {
+        // FW: FW-PASS-N17: XNA throws here; we End the open batch (as before) and say so once per SpriteBatch.
+        if (!nestedLogged_) { nestedLogged_ = true; GetBackend()->LogLine("SpriteBatch.Begin while a batch is open: ended the open batch (logged once)"); }
+        End();
+    }
     begun_ = true;
     sort_ = sort;
     blend_ = blend;
     hasMatrix_ = transform != nullptr;
     if (transform) matrix_ = *transform;
     effect_ = effect;
+    lights_ = nullptr;
     seq_ = 0;
     items_.clear();
 }
@@ -107,7 +114,13 @@ void SpriteBatch::flush() {
         }
         bi.texture = th;
         const uint64_t c1 = g_prof ? GetBackend()->NowMicros() : 0;
-        submit(bi, &run_[0], (int)(j - i));
+        if (!lights_) submit(bi, &run_[0], (int)(j - i));
+        else {  // FW: FW-LIT-SPRITE-SHADER: the lit cells instead, at most 4096 quads a draw (16-bit indices)
+            lit_.clear();
+            LightQuads(*lights_, &run_[0], (int)(j - i), &lit_);
+            const size_t cells = lit_.size() / 4;
+            for (size_t k = 0; k < cells; k += 4096) submit(bi, &lit_[k * 4], (int)std::min(cells - k, (size_t)4096));
+        }
         if (g_prof) { copyUs += c1 - c0; submitUs += GetBackend()->NowMicros() - c1; runs++; }
         i = j;
     }
@@ -150,8 +163,8 @@ void SpriteBatch::DrawVertices(const Texture2D* tex, const Vertex v[4], float de
 
 void SpriteBatch::verts(const Texture2D* tex, float dx, float dy, float kx, float ky, const Rectangle& src, Color c,
                         float rot, float ox, float oy, SpriteEffects fx, Vertex out[4]) const {
-    float cs = 1.0f, sn = 0.0f;
-    if (rot != 0.0f) { cs = (float)std::cos((double)rot); sn = (float)std::sin((double)rot); }
+    static thread_local RotCache rc; rc.set(rot);   // FW: N15: glyphs and sprites of one angle share cos/sin
+    const float cs = rc.cs, sn = rc.sn;
     float sw = (float)src.Width, sh = (float)src.Height;
     float invW = 1.0f / (float)tex->Width(), invH = 1.0f / (float)tex->Height();
     uint32_t col = pack(c);
@@ -211,11 +224,11 @@ void SpriteBatch::DrawString(const SpriteFont* font, const std::string& text, Ve
 void SpriteBatch::DrawString(const SpriteFont* font, const std::string& text, Vector2 pos, Color c, float rot, Vector2 origin,
                              Vector2 scale, SpriteEffects fx, float depth) {
     if (!font || !begun_) return;
+    float cs = 1.0f, sn = 0.0f;  // FW: N15: once per string, not per glyph (same values)
+    if (rot != 0.0f) { cs = (float)std::cos((double)rot); sn = (float)std::sin((double)rot); }
     font->LayoutT(text, [&](const Rectangle& rect, Vector2 off) {
         // Glyph top-left in text space relative to the string origin, then scaled / rotated about `pos`.
         Vector2 local((off.X - origin.X) * scale.X, (off.Y - origin.Y) * scale.Y);
-        float cs = 1.0f, sn = 0.0f;
-        if (rot != 0.0f) { cs = (float)std::cos((double)rot); sn = (float)std::sin((double)rot); }
         Vector2 p(pos.X + local.X * cs - local.Y * sn, pos.Y + local.X * sn + local.Y * cs);
         quad(font->Page(), p.X, p.Y, scale.X, scale.Y, rect, c, rot, 0, 0, fx, depth);
     });

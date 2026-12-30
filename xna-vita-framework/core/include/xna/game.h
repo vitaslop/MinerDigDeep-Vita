@@ -105,7 +105,12 @@ public:
     // FW: suspend-resume (card SUSPEND-STEP). Backend focus or an elapsed gap above SuspendGapMicros (0 = off, old behaviour) is a
     // suspend: Deactivated/Activated hooks run, IsActive follows focus, and the gap is dropped (one target step, no catch-up burst).
     uint64_t SuspendGapMicros = 0;
+    // FW: suspend. true: the hooks also run when the app was suspended for more than 0.5 s (PS button, sleep), seen as the wall clock running
+    // on while the app's clock stood still; slow frames and loads never count. false = old behaviour (only the two tests above).
+    // A backend still saying "not focused" after such a resume is ignored until it reports focus once, so Activated always follows.
+    bool DetectSuspend = true;
     bool DeterministicStep = false;  // FW: FW-FIXED-STEP-SCRIPT. true: every Tick runs exactly one Update/Draw of TargetElapsedTime whatever the real time (scripted, repeatable runs)
+    static int TimeScalePct;    // FW: devtune. Game::Run scales the real elapsed time by this percent (100 = old); playtest anim speed
     int MaxUpdatesPerTick = 0;  // FW: 0 = unlimited (old); >0 caps the Updates run per Tick (the rest of the debt is dropped)
     virtual void OnActivated() {}
     virtual void OnDeactivated() {}
@@ -157,6 +162,11 @@ private:
     uint64_t updates_ = 0, draws_ = 0;
     uint64_t stallCarry_ = 0;  // FW: K041. stall taken after a frame, still to come off the next elapsed time
     bool focusLost_ = false;  // FW: suspend-resume
+    bool costMapHeld_ = false;  // FW: perf. the last Tick was held by the GPU cost map
+    bool focusStale_ = false;  // FW: suspend. HasFocus() was false at a resume and has not been true since: ignored
+    uint64_t wallLast_ = 0, nowLast_ = 0;   // FW: suspend. WallMicros and NowMicros at the previous Tick (wallLast_ 0 = none yet)
+    std::vector<GameComponent*> updScratch_;  // FW: N7. reused per-frame copies (no heap traffic once warm)
+    std::vector<DrawableGameComponent*> drawScratch_;
     bool overlayBlocking_ = false, activeBeforeOverlay_ = true;  // FW: achievements (system overlay)
 };
 

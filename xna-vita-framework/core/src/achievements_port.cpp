@@ -3,6 +3,7 @@
 #include <xna/achievements.h>
 #include <xna/achievements_ui.h>
 #include <xna/backend.h>
+#include <xna/collection_features.h>
 #include <cstdio>
 
 namespace xna {
@@ -15,11 +16,15 @@ bool SetupAchievements(const AchievementPort& p) {
         say("achievements: off (setting)");
         return false;
     }
+    if (p.collectionFeatures >= 0) xna_collection_features_set(p.collectionFeatures);
+    const bool show = xna_collection_features() != 0;  // FW: COLLECTION-FEATURE-GATE. Off: unlocks are saved, nothing else happens
+    if (p.log && xna_collection_features_say()) say(std::string("collection features: ") + xna_collection_features_why());
     const bool test = p.test || p.testReset || p.testList || !p.testUnlock.empty();
     AchievementConfig c;
     c.titleId = p.titleId;
     c.titleName = p.titleName;
     c.log = p.log;
+    c.popups = show;
     if (test) {
         c.profileDir = GetBackend()->ProfileDir() + "_test";
     } else if (!p.collectionId.empty()) {
@@ -37,6 +42,8 @@ bool SetupAchievements(const AchievementPort& p) {
     Achievements::WriteDashboardFiles();
     AchievementsUIOptions o;
     o.backLabel = p.backLabel;
+    o.skinDir = p.skinDir;
+    o.skinRoot = p.collectionRoot;
     AchievementsUI::Enable(o);
     const AchievementCollection list = Achievements::List();
     int earned = 0;

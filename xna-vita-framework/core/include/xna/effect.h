@@ -21,15 +21,17 @@ public:
     // colour * Diffuse, AlphaTest threshold, OffsetUV; UVs clamp unless the texture wraps) and "vc_flat" (vertex colour * Diffuse).
     // Postfx (XNA Bloom sample maths): "bloom_extract" (BloomThreshold), "gaussian_blur" (SampleOffsets = 30 floats, SampleWeights = 15),
     // "bloom_combine" (draw the blurred texture, SetTexture1(scene, false); Bloom/Base Intensity/Saturation).
+    // "lit_sprite": texture * vertex colour * 2, for SpriteBatch::SetLights (<xna/lit_sprite.h>).
     // Common game parameter names (DiffuseColor, Color, AlphaTestThreshold, UVOffset ...) map onto them. nullptr = unknown kind or compile failed.
     static Effect* Builtin(const std::string& kind);
     const std::string& Name() const { return name_; }
     uint32_t Handle() const { return handle_; }
     // Setters flush merged batches first: a pending batch must draw with the values it was queued with.
-    void SetValue(const std::string& param, float v) { FlushDraws(); params_[Key(param)].assign(1, v); }  // assign: reuses the entry's storage (no per-call vector)
+    void SetValue(const std::string& param, float v) { FlushDraws(); gen_++; params_[Key(param)].assign(1, v); }  // assign: reuses the entry's storage (no per-call vector)
     void SetValue(const std::string& param, const Vector2& v);
     void SetValue(const std::string& param, const std::vector<float>& v) {
         FlushDraws();
+        gen_++;
         if (builtin_ && SetTaps(param, v)) return;
         const std::string& k = Key(param);
         std::vector<float>& f = params_[k];
@@ -38,6 +40,7 @@ public:
     }
     const std::vector<float>* GetValue(const std::string& param) const;
     const std::map<std::string, std::vector<float> >& Params() const { return params_; }
+    uint32_t ParamGeneration() const { return gen_; }  // FW: N9. bumped by every parameter setter; a backend may skip re-uploading unchanged values
     // GraphicsDevice.Textures[1] while this effect draws (empty_parallax: tiles/empty, sampled with wrap). 0 = none.
     // wrap = false keeps the texture's own sampling (needed for non-power-of-two render targets).
     void SetTexture1(uint32_t backendHandle, bool wrap = true) { FlushDraws(); tex1_ = backendHandle; tex1Wrap_ = wrap; }
@@ -48,6 +51,7 @@ private:
     bool builtin_ = false, tex1Wrap_ = true;
     bool SetTaps(const std::string& param, const std::vector<float>& v);  // gaussian_blur arrays -> uTapN (offset.xy, weight)
     uint32_t tex1_ = 0;
+    uint32_t gen_ = 0;
     std::string name_;
     uint32_t handle_ = 0;
     std::map<std::string, std::vector<float> > params_;

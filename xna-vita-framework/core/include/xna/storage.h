@@ -4,8 +4,11 @@
 // exists / list / delete finish an interrupted swap. A lone ".fw-tmp" (first save cut short) may be partial: never promoted.
 // A lone "<file>.tmp" from older builds is not promoted either (partial or complete: unknown); it stays on the card, hidden
 // from listings, readable by its exact name (a game that can validate it may recover it), and goes when <file> is deleted.
+// Held deletes (SetHoldDeletes, default on): DeleteFile renames <file> to hidden "<file>.fw-del", for games that delete a save and
+// then write it again. The game sees it as gone; a kill before the new file is there brings the old one back at the next start.
+// Unreadable saves: a file that exists but could not be read is kept once as hidden "<file>.fw-unread" when a new save replaces it.
 // No exceptions: every call reports success through its return value. File names may not be absolute, contain ".." or end
-// in ".fw-tmp" / ".fw-bak".
+// in ".fw-tmp" / ".fw-bak" / ".fw-del" / ".fw-ubak" / ".fw-unread".
 #pragma once
 #include <cstdint>
 #include <string>
@@ -53,7 +56,7 @@ public:
     // Convenience: whole-file atomic write / read.
     bool WriteAllBytes(const std::string& file, const void* data, int64_t n);
     bool ReadAllBytes(const std::string& file, std::vector<uint8_t>* out) const;
-    void Dispose() { valid_ = false; }
+    void Dispose();  // also makes this container's held deletes final
 private:
     friend class StorageDevice;
     std::string dir_, root_;
@@ -81,6 +84,18 @@ public:
     static int AsyncFailures();
     // FW: FW-SAVE-FSYNC: full path of the newest failed background write ("" = none so far). Any thread; poll with AsyncFailures().
     static std::string AsyncLastFailedPath();
+    // On (default): a deleted file stays as a hidden "<file>.fw-del" until a new <file> is committed, the container is disposed,
+    // FlushPending, or 3 s later (HeldDeletesTick or any storage call). While a replacement is open or queued only its commit ends
+    // the hold, so the card always has the old or the new file. A folder deleted after its files is held with them (DirectoryExists
+    // = false). Off: DeleteFile removes at once, as before.
+    // Full card: DeleteFile also removes at once when a new file of the same size (+ 1 MiB) would not fit beside the held one. A
+    // write that fails for want of space makes other held deletes final, then gives up its own old file, and tries again.
+    // A file deleted after a save as a "busy" marker can come back after a kill within 3 s: SetHoldDeletes(false) for such a game.
+    // A crash path must not call FlushPending (it makes held deletes final); SetAsyncWrites(false) only waits for queued saves.
+    static void SetHoldDeletes(bool on);
+    static bool HoldDeletes();
+    // Once per frame (Game::Tick does it): one atomic load when nothing is held. Deletes on the writer thread when that is running.
+    static void HeldDeletesTick();
 private:
     static std::string root_;
 };

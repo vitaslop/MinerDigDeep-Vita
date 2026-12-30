@@ -1,13 +1,18 @@
 // FW: achievements. Unlock notification, chime and achievement list drawn straight through Backend (see achievements_ui.h).
 #include <xna/achievements_ui.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <deque>
 #include <map>
+#include <thread>
 #include <vector>
+#include <xna/ach_skin.h>
+#include <xna/achievements_port.h>
 #include <xna/backend.h>
+#include <xna/collection_features.h>
 #include <xna/gamepad.h>
 
 namespace xna {
@@ -72,16 +77,226 @@ public:
     std::vector<Vertex> quads;
     uint32_t quadTex = 0;
 
+    // FW: ACH-ORIGINAL-SKIN. The worker owns skin / skinError / job* until workerDone; it is started only when a skin folder is wanted.
+    enum SkinState { kNoSkin, kSkinLoading, kSkinUpload, kSkinReady };
+    int skinState = kNoSkin;
+    AchSkin skin;
+    std::string skinDir, skinError;
+    std::vector<uint32_t> sheets;
+    std::vector<AchSkinQuad> skinQuads;
+    bool skinPopup = false;  // the popup on screen is drawn by the skin
+    bool skinSound = false;  // kChime holds the skin's sound: it wins over opt.soundName
+    bool waiting = false;    // current is chosen, its icon is still being decoded
+    bool iconJob = false;
+    std::string jobPath;
+    int jobW = 0, jobH = 0;
+    std::vector<uint8_t> jobPixels;
+    AchSkinFields popupFields;
+    double listAge = 0;
+    std::map<int64_t, std::string> dates;
+    std::thread worker;
+    std::atomic<bool> workerDone{false};
+
+    ~Ui() override { if (worker.joinable()) worker.join(); }
+
+    bool SkinBusy() const { return skinState == kSkinLoading || skinState == kSkinUpload; }
+    bool SkinHas(AchSkin::Scene s) const { return skinState == kSkinReady && skin.Has(s); }
+    int Rows() const { return SkinHas(AchSkin::List) ? std::max(1, skin.RowCount()) : kRows; }
+    int Columns() const { return SkinHas(AchSkin::List) ? skin.Columns() : 1; }
+
+    void LoadSkin(const std::string& dir) {
+        skinDir = dir;
+        skinError.clear();
+        skinState = kSkinLoading;
+        workerDone = false;
+        worker = std::thread([this] {
+            skin.Load(skinDir, &skinError);
+            workerDone = true;
+        });
+    }
+
+    void FreeSkin() {
+        if (worker.joinable()) worker.join();
+        for (size_t i = 0; i < sheets.size(); i++) GetBackend()->DestroyTexture(sheets[i]);
+        std::vector<uint32_t>().swap(sheets);
+        std::vector<uint8_t>().swap(jobPixels);
+        dates.clear();
+        skin.Clear();
+        skinState = kNoSkin;
+        skinPopup = skinSound = iconJob = false;
+    }
+
+    // Render thread, once per frame while a skin is wanted: takes over what the worker finished, at most one texture a frame.
+    void SkinStep() {
+        if (iconJob && workerDone) {
+            worker.join();
+            iconJob = false;
+            icons[jobPath] = jobPixels.empty() ? 0 : GetBackend()->CreateTexture(jobW, jobH, jobPixels.data());
+            std::vector<uint8_t>().swap(jobPixels);
+        }
+        if (skinState == kSkinLoading && workerDone) {
+            worker.join();
+            if (!skinError.empty()) {
+                GetBackend()->LogLine(("achievements: skin " + skinDir + " not used: " + skinError).c_str());
+                FreeSkin();
+                return;
+            }
+            GetBackend()->LogLine(("achievements: skin " + skinDir + (skin.Notes().empty() ? "" : ", ignored: " + skin.Notes())).c_str());
+            skinState = kSkinUpload;
+        }
+        if (skinState != kSkinUpload) return;
+        if ((int)sheets.size() < skin.SheetCount()) {
+            const AchSkinPicture& p = skin.Sheet((int)sheets.size());
+            const uint32_t t = GetBackend()->CreateTexture(p.w, p.h, p.rgba.data());
+            if (!t) {
+                GetBackend()->LogLine(("achievements: skin " + skinDir + " not used: no texture memory").c_str());
+                FreeSkin();
+                return;
+            }
+            sheets.push_back(t);
+            if (opt.prewarm) {
+                quadTex = t;
+                Quad(t, 0, 0, 1, 1, 0, 0, 1, 1, Rgba(0, 0, 0, 0));
+                Flush();
+            }
+            return;
+        }
+        skin.DropPixels();
+        if (opt.sound && !skin.Sound().empty()) {
+            GetBackend()->RegisterSfx(kChime, skin.Sound().data(), skin.Sound().size() / (size_t)skin.SoundChannels(), skin.SoundChannels(), skin.SoundRate());
+            skinSound = true;
+        }
+        skin.DropSound();
+        Date(0);  // the Vita's first lookup takes ~11 ms
+        skinState = kSkinReady;
+        if (list) Clamp();  // opened in the built-in look: other rows now
+    }
+
+    // Decodes the icon of the popup about to start away from the frame. false = nothing to wait for.
+    bool StartIcon() {
+        if (!SkinHas(AchSkin::Popup) || !skin.UsesIcon() || current.IconPath.empty() || icons.count(current.IconPath)) return false;
+        jobPath = current.IconPath;
+        iconJob = true;
+        workerDone = false;
+        worker = std::thread([this] {
+            if (!GetBackend()->DecodeImage(jobPath, &jobW, &jobH, &jobPixels) || jobW < 1 || jobH < 1) jobPixels.clear();
+            workerDone = true;
+        });
+        return true;
+    }
+
+    float PopupLife() const { return skinPopup ? skin.PopupSeconds() : kLife; }
+
+    static void Totals(const AchievementCollection& all, AchSkinFields* f) {
+        int earned = 0, score = 0, total = 0;
+        for (const Achievement& a : all) {
+            total += a.GamerScore;
+            if (!a.IsEarned) continue;
+            earned++;
+            score += a.GamerScore;
+        }
+        f->SetTotals(earned, all.Count(), score, total);
+    }
+
+    void FillPopup() {
+        AchSkinFields& f = popupFields;
+        f = AchSkinFields();
+        if (Achievements::IsInitialized()) Totals(Achievements::List(), &f);
+        f.name = current.Name;
+        if (!isNote) {
+            f.score = std::to_string(current.GamerScore);
+            f.date = Date(current.EarnedDateTime);
+        }
+        f.description = current.Description;
+        f.title = PopupTitle();
+        f.line = PopupLine(current);
+        f.state = AchSkinFields::Normal;
+    }
+
+    void FillRow(const Achievement& a, AchSkinFields* f) {
+        const bool secret = Hidden(a);
+        f->state = secret ? AchSkinFields::Secret : a.IsEarned ? AchSkinFields::Normal : AchSkinFields::Locked;
+        f->name = secret ? "Secret Achievement" : a.Name;
+        f->description = secret ? "Continue playing to unlock this secret achievement."
+                                : (a.IsEarned || a.HowToEarn.empty() ? a.Description : a.HowToEarn);
+        if (!secret) f->score = std::to_string(a.GamerScore);
+        if (!a.IsEarned) return;
+        std::map<int64_t, std::string>::iterator it = dates.find(a.EarnedDateTime);
+        if (it == dates.end()) it = dates.insert(std::make_pair(a.EarnedDateTime, Date(a.EarnedDateTime))).first;
+        f->date = it->second;
+    }
+
+    // icon(row) = the picture of that list row; row -1 = the popup's, or the selected entry's.
+    template <class IconOf> void DrawSkin(const IconOf& icon) {
+        for (const AchSkinQuad& q : skinQuads) {
+            const uint32_t t = q.sheet >= 0 ? sheets[(size_t)q.sheet] : icon(q.row);
+            if (!t) continue;
+            if (t != quadTex) {
+                Flush();
+                quadTex = t;
+            }
+            const Vertex v[4] = {{q.x[0], q.y[0], q.u0, q.v0, q.rgba}, {q.x[1], q.y[1], q.u1, q.v0, q.rgba},
+                                 {q.x[2], q.y[2], q.u1, q.v1, q.rgba}, {q.x[3], q.y[3], q.u0, q.v1, q.rgba}};
+            quads.insert(quads.end(), v, v + 4);
+        }
+    }
+
+    void BuildPopup(std::vector<AchSkinQuad>* out) const {
+        out->clear();
+        skin.Build(AchSkin::Popup, age, (float)GetBackend()->BackBufferWidth(), (float)GetBackend()->BackBufferHeight(), (int)pos, popupFields,
+                   nullptr, 0, -1, out);
+    }
+
+    void DrawSkinList() {
+        const int n = items.Count(), shown = std::max(0, std::min(Rows() * Columns(), n - first));
+        AchSkinFields head;
+        Totals(items, &head);
+        head.title = Achievements::Config().titleName;
+        if (n > 0) FillRow(items[selected], &head);
+        std::vector<AchSkinFields> rows((size_t)shown);
+        if (n < 1) head.state |= AchSkinFields::Empty;
+        if (first > 0) head.state |= AchSkinFields::Above;
+        if (first + shown < n) head.state |= AchSkinFields::Below;
+        // A grid shows many pictures at once: one is decoded per frame, the others follow. A plain list decodes as it always did.
+        const bool grid = Columns() > 1;
+        bool spent = false;
+        for (int r = 0; r < shown; r++) {
+            const Achievement& a = items[first + r];
+            FillRow(a, &rows[(size_t)r]);
+            if (!a.IsEarned || !skin.UsesIcon()) continue;
+            const std::map<std::string, uint32_t>::const_iterator it = icons.find(a.IconPath);
+            if (grid && !spent && !a.IconPath.empty() && it == icons.end()) {
+                spent = true;
+                if (Icon(a.IconPath)) continue;
+            } else if (!a.IconPath.empty() && (it == icons.end() || it->second)) {
+                continue;
+            }
+            rows[(size_t)r].state |= AchSkinFields::NoPicture;
+        }
+        skinQuads.clear();
+        skin.Build(AchSkin::List, listAge, (float)GetBackend()->BackBufferWidth(), (float)GetBackend()->BackBufferHeight(), 0, head, rows.data(), shown,
+                   selected - first, &skinQuads);
+        DrawSkin([&](int row) -> uint32_t {
+            const int i = row < 0 ? selected : first + row;
+            if (i >= n || !items[i].IsEarned) return 0;
+            return !grid || icons.count(items[i].IconPath) ? Icon(items[i].IconPath) : 0;
+        });
+    }
+
     void Update(double seconds) override {
         Achievements::Update();
         if (list && !Achievements::IsInitialized()) Close();  // shut down while open: give the pad back
         const float dt = (float)seconds;
         if (popup) {
             age += dt;
-            if (age >= kLife) popup = false;
+            if (age >= PopupLife()) { popup = false; xna_ach_popup_key_set(nullptr); }
         }
         bool next = false;
-        if (!popup && Achievements::PopUnlocked(&current)) {
+        if (SkinBusy()) {
+            // popups wait: the first one must not show the old look
+        } else if (waiting) {
+            next = !iconJob;
+        } else if (!popup && Achievements::PopUnlocked(&current)) {
             next = true;
             isNote = false;
         } else if (!popup && !notes.empty()) {
@@ -92,12 +307,17 @@ public:
             notes.pop_front();
             next = isNote = true;
         }
+        if (next) next = !(waiting = StartIcon());
         if (next) {
             popup = true;
+            xna_ach_popup_key_set(isNote ? nullptr : current.Key.c_str());
             age = 0;
-            if (opt.sound) GetBackend()->PlaySfx(opt.soundName.empty() ? kChime : opt.soundName, 1.0f, 0.0f, 0.0f, false);
+            skinPopup = SkinHas(AchSkin::Popup);
+            if (skinPopup) FillPopup();
+            if (opt.sound) GetBackend()->PlaySfx(opt.soundName.empty() || skinSound ? kChime : opt.soundName, 1.0f, 0.0f, 0.0f, false);
             if (list) Refresh();
         }
+        if (list) listAge += seconds;
         if (list) Navigate(dt);
         else if (releasing && !AnyButton(GamePad::GetRawState().s)) {
             releasing = false;
@@ -122,6 +342,7 @@ public:
         releasing = false;
         selected = first = 0;
         heldDir = 0;
+        listAge = 0;
         prev = GamePad::GetRawState().s;  // the button that opened the list must be pressed again
         GamePad::SetCaptured(true);
         Refresh();
@@ -133,15 +354,8 @@ public:
         releasing = true;  // the closing press must not reach the game
     }
 
-    void Clamp() {
-        const int n = items.Count();
-        if (selected >= n) selected = n - 1;
-        if (selected < 0) selected = 0;
-        if (first > selected) first = selected;
-        if (selected >= first + kRows) first = selected - kRows + 1;
-        if (first > n - kRows) first = n - kRows;
-        if (first < 0) first = 0;
-    }
+    void Step(int dx, int dy, int pages) { AchSkin::Move(Columns(), Rows(), items.Count(), dx, dy, pages, &selected, &first); }
+    void Clamp() { Step(0, 0, 0); }
 
     void Navigate(float dt) {
         const PadState p = GamePad::GetRawState().s;
@@ -150,24 +364,25 @@ public:
             Close();
             return;
         }
-        int dir = 0;
-        if (p.Up || p.LeftStick.Y > 0.5f) dir = -1;
-        else if (p.Down || p.LeftStick.Y < -0.5f) dir = 1;
+        int dir = 0;  // up -1, down 1, left -2, right 2
+        const float sx = p.LeftStick.X, sy = p.LeftStick.Y;
+        if (Columns() > 1 && (p.Left || p.Right || (!p.Up && !p.Down && std::fabs(sx) > 0.5f && std::fabs(sx) > std::fabs(sy)))) dir = p.Left || (!p.Right && sx < 0) ? -2 : 2;
+        else if (p.Up || sy > 0.5f) dir = -1;
+        else if (p.Down || sy < -0.5f) dir = 1;
+        bool step = false;
         if (dir != heldDir) {
             heldDir = dir;
             held = 0;
-            selected += dir;
+            step = true;
         } else if (dir) {
             held += dt;
             if (held >= kRepeatDelay) {
                 held -= kRepeatEvery;
-                selected += dir;
+                step = true;
             }
         }
-        if (p.LB && !prev.LB) selected -= kRows;
-        if (p.RB && !prev.RB) selected += kRows;
+        Step(step ? dir / 2 : 0, step ? dir % 2 : 0, (p.RB && !prev.RB) - (p.LB && !prev.LB));
         prev = p;
-        Clamp();
     }
 
     // ---- drawing ----
@@ -390,6 +605,11 @@ public:
     }
 
     void DrawPopup() {
+        if (skinPopup) {
+            BuildPopup(&skinQuads);
+            DrawSkin([&](int) -> uint32_t { return Icon(current.IconPath); });
+            return;
+        }
         float x, y, w, scale, ta;
         PopupShape(&x, &y, &w, &scale, &ta);
         if (scale <= 0) return;
@@ -438,6 +658,10 @@ public:
     static bool Hidden(const Achievement& a) { return !a.IsEarned && !a.DisplayBeforeEarned; }
 
     void DrawList() {
+        if (SkinHas(AchSkin::List)) {
+            DrawSkinList();
+            return;
+        }
         const float sw = (float)GetBackend()->BackBufferWidth(), sh = (float)GetBackend()->BackBufferHeight();
         const float pw = 760, ph = 456, x = std::floor((sw - pw) * 0.5f), y = std::floor((sh - ph) * 0.5f);
         const uint32_t white = Rgba(255, 255, 255, 1), soft = Rgba(185, 189, 195, 1), green = Rgba(150, 210, 90, 1);
@@ -524,6 +748,7 @@ public:
     void Exiting() override { Achievements::Flush(); }
     void Draw() override {
         drawMicros = 0;
+        if (skinState != kNoSkin) SkinStep();
         if (!list && !popup) {
             if (warm) {  // FW: ACH-PREWARM. One alpha-0 pixel, so the driver builds the overlay's shader now, not on the first popup
                 warm = false;
@@ -581,10 +806,19 @@ bool Guide::IsVisible() { return U().list; }
 void Guide::ShowAchievements(PlayerIndex i) {
     if (i != PlayerIndex::One) return;
     if (!U().enabled) AchievementsUI::Enable();
-    U().Open();
+    if (U().enabled) U().Open();
 }
 
 void AchievementsUI::Enable(const AchievementsUIOptions& o) {
+    const bool show = xna_collection_features() != 0;  // FW: COLLECTION-FEATURE-GATE
+    if (xna_collection_features_say()) GetBackend()->LogLine((std::string("collection features: ") + xna_collection_features_why()).c_str());
+    if (!show) {
+        if (U().enabled) Disable();
+        U().preload.clear();
+        U().notes.clear();
+        return;
+    }
+    U().FreeSkin();
     U().opt = o;
     U().enabled = true;
     U().warm = o.prewarm;
@@ -596,13 +830,18 @@ void AchievementsUI::Enable(const AchievementsUIOptions& o) {
         const std::vector<int16_t> pcm = MakeChime();
         GetBackend()->RegisterSfx(kChime, pcm.data(), pcm.size(), 1, 48000);
     }
+    const std::string skin = AchSkin::Folder(o.skinDir, o.skinRoot);
+    if (!skin.empty()) U().LoadSkin(skin);
 }
 
 void AchievementsUI::Disable() {
     Ui& u = U();
     if (u.list || u.releasing) GamePad::SetCaptured(false);
     u.list = u.releasing = u.popup = u.enabled = u.isNote = false;
+    xna_ach_popup_key_set(nullptr);
     u.notes.clear();
+    u.waiting = false;
+    u.FreeSkin();
     u.Free();
     if (GetSystemOverlay() == &u) SetSystemOverlay(nullptr);
 }
@@ -610,7 +849,7 @@ void AchievementsUI::Disable() {
 bool AchievementsUI::IsEnabled() { return U().enabled; }
 
 void AchievementsUI::PreloadIcon(const std::string& iconPath) {  // FW: REWARDS-LOAD-HITCH
-    if (iconPath.empty()) return;
+    if (iconPath.empty() || !xna_collection_features()) return;
     Ui& u = U();
     if (u.enabled) u.Icon(iconPath);
     else if (std::find(u.preload.begin(), u.preload.end(), iconPath) == u.preload.end()) u.preload.push_back(iconPath);
@@ -620,6 +859,7 @@ void AchievementsUI::Draw() { if (U().enabled) U().Draw(); }
 void AchievementsUI::CloseList() { U().Close(); }
 
 void AchievementsUI::Notify(const std::string& title, const std::string& line, const std::string& iconPath) {
+    if (!xna_collection_features()) return;
     Ui& u = U();
     if (u.notes.size() >= 32) u.notes.pop_front();  // a runaway caller must not grow the queue without bound
     Ui::Note n;
@@ -642,6 +882,12 @@ AchievementsUIState AchievementsUI::State() {
         s.popupAge = u.age;
         s.popupText = Ui::PopupLine(u.current);
         s.popupTitle = u.PopupTitle();
+        if (u.skinPopup) {
+            std::vector<AchSkinQuad> q;
+            u.BuildPopup(&q);
+            AchSkin::Bounds(q, &s.x, &s.y, &s.w, &s.h);
+            return s;
+        }
         u.PopupFace(&s.orbFace, &s.faceWidth);
         u.PopupShape(&s.x, &s.y, &s.w, &scale, &ta);
         s.h = kPopH;

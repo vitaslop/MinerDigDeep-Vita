@@ -75,8 +75,15 @@ const char* env_profile(void*) {   // name= of the collection's active profile
     return name[0] ? name : nullptr;
 }
 const char* env_title(void*) { return "Miner Dig Deep"; }   // GAME: shown in the Guide
-int env_can(void*, int act) { return act == GA_DASHBOARD || act == GA_TURN_OFF || act == GA_SETTING; }
-void env_action(void*, int act, int) {
+int env_can(void*, int act) { return act == GA_DASHBOARD || act == GA_TURN_OFF || act == GA_SETTING || act == GA_LAUNCH; }
+void env_action(void*, int act, int arg) {
+    // FW: GUIDE-QUICKLAUNCH: the collection loader reads this file at start and launches that game
+    if (act == GA_LAUNCH) {
+        const char* nm = guide_cfg_game_name(arg);
+        FILE* f = (nm && *nm) ? fopen("ux0:data/xcc/quicklaunch.txt", "wb") : nullptr;
+        if (f) { fprintf(f, "%s\n", nm); fclose(f); g_leave = mdd_guide::HOME; }
+        return;
+    }
     if (act == GA_DASHBOARD) g_leave = mdd_guide::HOME;
     if (act == GA_TURN_OFF) g_leave = mdd_guide::TURN_OFF;
     if (act == GA_SETTING) guide_write_cfg(mdd_xgc::log_path("guide.cfg").c_str(), "Miner Dig Deep");

@@ -1,5 +1,5 @@
 // VitaBackend: the XNA shim over vitaGL (fixed-function textured quads, CG programs for Effects), the audio module and the pad.
-// Vita only (guarded), written against the same calls render.cpp uses; unverified on device. Install with
+// Vita only (guarded), written against the same calls render.cpp uses; running on device since the 360 port (K-cards). Install with
 // xna::SetBackend(xna::CreateVitaBackend(960, 544)) after vglInit and audio_init.
 #ifdef __vita__
 #include <vitaGL.h>
@@ -30,6 +30,8 @@ bool g_glTiming = false;
 bool g_glCache = false;
 // FW: perf4 item 8: shared quad indices in one GL_ELEMENT_ARRAY_BUFFER, drawn with offset 0. Default off = client index array.
 bool g_ibo = false;
+// FW: draw Alpha batches that can only produce opaque pixels without blending (same picture). Default on.
+bool g_opaque = true;
 double nowMs() { return (double)sceKernelGetProcessTimeWide() / 1000.0; }
 #define VLOG(...) do { if (g_log && g_logLines < 400) { g_logLines++; g_log(__VA_ARGS__); } } while (0)
 
@@ -84,13 +86,21 @@ public:
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
         const double ms = nowMs() - t0;
+        // FW: remember textures whose every texel has alpha 255. No pixels = render target or written later: never recorded.
+        // This backend does not override UpdateTexture, so pixels never change after this; an override must erase t.
+        opaque_.erase(t);
+        if (rgba) {
+            size_t i = 0, n = (size_t)w * (size_t)h;
+            while (i < n && rgba[i * 4 + 3] == 255) i++;
+            if (i == n) opaque_.insert(t);
+        }
         g_stats.texUploadMs += ms;
         g_stats.texUploads++;
         if (ms > 5.0) VLOG("x360 load tex_upload ms=%.1f tex=%u %dx%d frame=%u", ms, t, w, h, g_stats.frame);
         return t;
     }
     void DestroyTexture(uint32_t h) override {
-        wrapSet_.erase(h); GLuint t = h; glDeleteTextures(1, &t);
+        wrapSet_.erase(h); opaque_.erase(h); GLuint t = h; glDeleteTextures(1, &t);
         sh_.tex0 = sh_.tex1 = kUnk;
     }
 
@@ -113,7 +123,17 @@ public:
         glGenFramebuffers(1, &r.fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, r.fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r.tex, 0);
+        const GLenum fbSt = glCheckFramebufferStatus(GL_FRAMEBUFFER);  // R14
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (fbSt != GL_FRAMEBUFFER_COMPLETE) {
+            VLOG("x360 render target %dx%d incomplete (status 0x%x)", w, h, (unsigned)fbSt);
+            glDeleteFramebuffers(1, &r.fbo);
+            DestroyTexture(r.tex);
+            bound_ = 0xffffffffu;
+            InvalidateShadow();
+            *tex = 0;
+            return 0;
+        }
         bound_ = 0xffffffffu;
         InvalidateShadow();
         uint32_t id = nextRt_++;
@@ -138,12 +158,15 @@ public:
         const char* f = fsrc.c_str();
         glShaderSource(vs, 1, &v, NULL); glCompileShader(vs);
         glShaderSource(fs, 1, &f, NULL); glCompileShader(fs);
-        if (!ok(vs, false, name) || !ok(fs, false, name)) return 0;
+        if (!ok(vs, false, name) || !ok(fs, false, name)) { glDeleteShader(vs); glDeleteShader(fs); return 0; }  // R13
         GLuint p = glCreateProgram();
         glAttachShader(p, vs); glAttachShader(p, fs);
         glBindAttribLocation(p, 0, "aPos"); glBindAttribLocation(p, 1, "aUv"); glBindAttribLocation(p, 2, "aCol");
         glLinkProgram(p);
         const bool linked = ok(p, true, name);
+        // R13: vitaGL declares no glDetachShader; deleting while attached just flags them.
+        glDeleteShader(vs); glDeleteShader(fs);
+        if (!linked) glDeleteProgram(p);
         VLOG("x360 load effect %s ms=%.1f ok=%d", name.c_str(), nowMs() - t0, (int)linked);
         return linked ? p : 0;
     }
@@ -195,8 +218,14 @@ public:
         const bool alphaOnly = info.blend == BlendMode::AlphaSet || info.blend == BlendMode::AlphaAdd ||
                                info.blend == BlendMode::AlphaMin;
         uint32_t prog = info.effect ? info.effect->Handle() : 0;
-        if (g_glCache) SetupCached(info, tw, th, prog, alphaOnly);
-        else SetupOriginal(info, tw, th, prog, alphaOnly);
+        // FW: opaque texture + every vertex alpha 255 + no effect: SRC_ALPHA blending would write the source unchanged
+        // (colour and target alpha), so draw unblended and spare the GPU the read-back.
+        BatchInfo eff = info;
+        if (g_opaque && info.blend == BlendMode::Alpha && !info.effect && opaque_.count(info.texture) &&
+            vertexAlphaFull(quads, quadCount))
+            eff.blend = BlendMode::None;
+        if (g_glCache) SetupCached(eff, tw, th, prog, alphaOnly);
+        else SetupOriginal(eff, tw, th, prog, alphaOnly);
         const double t2 = tm ? nowMs() : 0.0;
         const void* indices = idx_;
         if (g_ibo && useIbo()) indices = nullptr;  // offset 0 into the bound element buffer
@@ -288,7 +317,10 @@ public:
         if (index != 0) { PadState p; p.connected = false; return p; }
         SceCtrlData d;
         memset(&d, 0, sizeof d);
-        sceCtrlPeekBufferPositive(0, &d, 1);
+        if (sceCtrlPeekBufferPositive(0, &d, 1) < 0) {  // R10: a failed read must not look like full up-left sticks
+            memset(&d, 0, sizeof d);
+            d.lx = d.ly = d.rx = d.ry = 128;
+        }
         return MapVitaPad(d.buttons, d.lx, d.ly, d.rx, d.ry);
     }
 
@@ -498,8 +530,9 @@ private:
         if (program) glGetProgramiv(obj, GL_LINK_STATUS, &s); else glGetShaderiv(obj, GL_COMPILE_STATUS, &s);
         if (s) return true;
         char log[512] = {0};
-        if (!program) glGetShaderInfoLog(obj, sizeof log - 1, NULL, log);
+        if (program) glGetProgramInfoLog(obj, sizeof log - 1, NULL, log); else glGetShaderInfoLog(obj, sizeof log - 1, NULL, log);
         fprintf(stderr, "xna effect %s failed: %s\n", name.c_str(), log);
+        if (g_log) g_log("x360 effect %s %s FAILED: %s", name.c_str(), program ? "link" : "compile", log);  // R8: stderr goes nowhere on the Vita
         return false;
     }
     // Uniform locations by name, looked up once per program (glGetUniformLocation walks the program's list).
@@ -529,6 +562,12 @@ private:
     bool iboBound_ = false, iboFailed_ = false;
     std::map<uint32_t, std::map<std::string, GLint> > locs_;
     std::set<uint32_t> wrapSet_;
+    std::set<uint32_t> opaque_;  // FW: textures with alpha 255 everywhere
+    static bool vertexAlphaFull(const Vertex* v, int quadCount) {
+        for (int i = 0; i < quadCount * 4; i++)
+            if ((v[i].rgba >> 24) != 255u) return false;
+        return true;
+    }
     std::set<uint32_t> combos_, texSeen_;  // K19 first-use tracking (diagnostics only)
     int vibPort_ = -1;                     // -1 = not looked up, 0 = no DualShock
     unsigned char vibLarge_ = 0, vibSmall_ = 0;
@@ -546,6 +585,7 @@ void SetVitaLog(void (*log)(const char* fmt, ...)) { g_log = log; }
 void SetVitaGlTiming(bool on) { g_glTiming = on; }
 void SetVitaGlCache(bool on) { g_glCache = on; }
 void SetVitaIbo(bool on) { g_ibo = on; }
+void SetVitaOpaque(bool on) { g_opaque = on; }
 void VitaInvalidateGlCache() { if (g_self) g_self->InvalidateShadow(); }
 
 }  // namespace xna

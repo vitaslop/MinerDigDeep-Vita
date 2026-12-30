@@ -6,6 +6,7 @@
 #include <cmath>
 #include <vector>
 #include <xna/strict.h>
+#include "../../../shared/xna_kernels/xk_curve.h"   // relative: games add core/include by hand
 
 namespace xna {
 enum CurveLoopType { CurveLoopType_Constant, CurveLoopType_Cycle, CurveLoopType_CycleOffset, CurveLoopType_Oscillate, CurveLoopType_Linear };
@@ -64,15 +65,17 @@ public:
     void ComputeTangents(CurveTangent tin, CurveTangent tout) { for (size_t i = 0; i < Keys.size(); i++) ComputeTangent(i, tin, tout); }
 
 private:
+    struct KeyAt {   // key reader of the shared kernels (strict_xna paths, shared/xna_kernels/xk_curve.h)
+        const CurveKey* p;
+        xk::CurveKey operator()(size_t i) const { const CurveKey& k = p[i]; return xk::CurveKey{k.Position, k.Value, k.TangentIn, k.TangentOut, (int32_t)k.Continuity}; }
+    };
+    static_assert((int)CurveLoopType_CycleOffset == xk::LoopCycleOffset && (int)CurveLoopType_Oscillate == xk::LoopOscillate && (int)CurveContinuity_Step == xk::ContStep, "xk enum values");
     static float Tangent(const CurveKey& k, const CurveKey& p, const CurveKey& n, CurveTangent t, bool in) {
         switch (t) {
         case CurveTangent_Linear: return in ? k.Value - p.Value : n.Value - k.Value;
         case CurveTangent_Smooth: {
             const float pn = n.Position - p.Position;
-            if (strict_xna) {
-                const float dv = n.Value - p.Value;
-                return std::fabs(dv) < 1.192092896e-07f ? 0.0f : dv * std::fabs(in ? p.Position - k.Position : n.Position - k.Position) / pn;
-            }
+            if (strict_xna) return xk::curve_tangent_smooth_xna(k.Position, p.Position, n.Position, p.Value, n.Value, in);
             return std::fabs(pn) < 1e-12f ? 0.0f : (n.Value - p.Value) * ((k.Position - p.Position) / pn);
         }
         default: return 0;
@@ -89,27 +92,11 @@ private:
         return a.Value * (2 * t3 - 3 * t2 + 1) + a.TangentOut * (t3 - 2 * t2 + t) + b.Value * (-2 * t3 + 3 * t2) + b.TangentIn * (t3 - t2);
     }
     float XnaSegment(float position) const {   // the first key at or after the position ends the segment
-        size_t i = 1;
-        while (i + 1 < Keys.size() && !(Keys[i].Position >= position)) i++;
-        const CurveKey& a = Keys[i - 1]; const CurveKey& b = Keys[i];
-        float t = position;
-        if (b.Position >= position) { const double d = (double)b.Position - (double)a.Position; t = d > 1e-10 ? (float)(((double)position - (double)a.Position) / d) : 0.0f; }
-        if (a.Continuity == CurveContinuity_Step) return t >= 1.0f ? b.Value : a.Value;
-        const float t2 = t * t, t3 = t2 * t;
-        return a.Value * (2 * t3 - 3 * t2 + 1) + b.Value * (-2 * t3 + 3 * t2) + a.TangentOut * (t3 - 2 * t2 + t) + b.TangentIn * (t3 - t2);
+        return xk::curve_segment_xna(KeyAt{Keys.data()}, Keys.size(), position);
     }
     float Wrapped(float position, CurveLoopType loop) const {
+        if (strict_xna) return xk::curve_wrapped_xna(KeyAt{Keys.data()}, Keys.size(), (int32_t)loop, position);
         const float p0 = Keys.front().Position, dur = Keys.back().Position - p0;
-        if (strict_xna) {
-            float c = (position - p0) * (dur > 1.401298464e-45f ? 1.0f / dur : 0.0f);
-            if (c < 0.0f) c -= 1.0f;
-            const int n = (int)c;
-            const float rest = position - (p0 + (float)n * dur);
-            float at = p0 + rest, add = 0;
-            if (loop == CurveLoopType_CycleOffset) add = (Keys.back().Value - Keys.front().Value) * (float)n;
-            else if (loop == CurveLoopType_Oscillate && (n & 1) != 0) at = Keys.back().Position - rest;
-            return add + XnaSegment(at);
-        }
         if (dur <= 0) return Keys.front().Value;
         float cycles = std::floor((position - p0) / dur);           // negative before the start
         float pos = position - cycles * dur;

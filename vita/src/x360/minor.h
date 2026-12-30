@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "x360/pad_chord.h"
 #include "x360/menus/menu_base.h"
 #include "x360/particle.h"
 #include "x360/player.h"
@@ -86,6 +87,9 @@ struct MinorConfig {
     //   reach the screen. Above ground and in the menus (camera in the sky) that is up to a screen of dirt per frame.
     //   false = the original draws (main360 switch_360_noskycull).
     bool skyCull = true;
+    // GAME: cost-map test only (main360 switch_360_skip*): 1 dirt, 2 composite, 4 sky, 8 scenery, 16 DL_Empty layer,
+    // 32 objects/player/particles. 0 = the normal picture.
+    int costSkip = 0;
     bool drawTiming = true;           // "x360 draw_ms" line every 60 frames (CPU time per drawGame section)
     // GAME: X1 (objectives/X1_report.md) routes of the exact lantern shader (rung 4 / lightExact only; all bit-exact on
     // host, vita/tests/x1_lantern): 0 = one box (the original port path), 1 = E1 K23 disc rects, 2 = E2 + per-rect
@@ -157,6 +161,7 @@ public:
     bool exitRequested() const { return exit_; }
     // Button prompt glyphs (K12): Vita symbols or the original Xbox ones; reloads buttonImages once content is loaded.
     void setGlyphStyle(int style);
+    void preloadOtherGlyphs();  // GAME: one texture of the other glyph set per call
     int glyphStyle() const { return cfg_.glyphStyle; }
     MenuBase* menu() const { return currentMenu.get(); }
     // Intro track (Splash/MainMenu start it, "New game" stops it: K9's MenuHooks call these).
@@ -215,6 +220,7 @@ public:
     // GAME: K27 tree reveal circle near the tent / shop + background trees behind the buildings (always on, no option;
     // tests set false for the original draw).
     bool treeFade = true;
+    float rumbleScale = 1.0f, shakeScale = 1.0f;  // GAME: Options sliders (1 = original)
     bool foundCrystal = false;
 
     // Textures / fonts / sounds (owned by the ContentManager).
@@ -266,6 +272,7 @@ private:
     void drawGUI();
     void updateScenery(float deltaTime);
     void readPad(const xna::GamePadState& s);
+    PadChordLatch chordLatch_;  // SELECT+L+R opens the stuck screen
     void mapPlayerControls(const xna::GamePadState& s);
     void createMenuFor(GameState s);
     void resetFlags();
@@ -293,6 +300,7 @@ private:
     MinorConfig cfg_;
     int quality_ = 3;
     bool buttonsLoaded_ = false;
+    int glyphPreload_ = 0;
     int loadButtons();                  // buttonImages for cfg_.glyphStyle; returns the number missing
     xna::SpriteBatch sb_;
     xna::Matrix view_;

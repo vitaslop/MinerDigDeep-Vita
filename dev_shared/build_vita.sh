@@ -6,7 +6,7 @@ export VITASDK=${VITASDK:-$HOME/vitasdk}
 export PATH=$VITASDK/bin:$PATH
 LOG=$ROOT/build-vita/build.log
 mkdir -p "$ROOT/build-vita" || exit 1
-[ -f "$ROOT/vita/sce_sys/icon0.png" ] || python3 "$ROOT/vita/tools/gen_livearea.py" || { echo "BUILD FAILED (livearea)"; exit 1; }
+[ -f "$ROOT/vita/sce_sys/icon0.png" ] || { echo "BUILD FAILED (vita/sce_sys/icon0.png missing)"; exit 1; }
 rm -f "$ROOT/build-vita/MinerDigDeepVita.vpk"
 if cmake -S "$ROOT/vita" -B "$ROOT/build-vita" > "$LOG" 2>&1 && cmake --build "$ROOT/build-vita" -j"${JOBS:-4}" >> "$LOG" 2>&1 \
    && [ -f "$ROOT/build-vita/MinerDigDeepVita.vpk" ]; then

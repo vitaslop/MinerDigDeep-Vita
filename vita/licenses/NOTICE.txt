@@ -2,14 +2,16 @@ Miner: Dig Deep (PS Vita port) - third-party notices
 
 This application is a fan port. It contains no game assets: the player supplies their own copy of the game.
 
-The app links vitaGL statically. vitaGL is licensed under the GNU General Public License v3 (GPL-3.0, text in
-GPL-3.0.txt), so the application as a whole is distributed under GPL-3.0-or-later terms. This port's own code (everything in vita/src
+The application as a whole is distributed under GPL-3.0-or-later terms (text in GPL-3.0.txt). This port's own code (everything in vita/src
 and the build scripts, not the third-party components below) is licensed GPL-3.0-or-later; the full text is in
 GPL-3.0.txt. Its complete corresponding
 source is published with every release in MinerDigDeepVita-source.zip (see SOURCES.txt inside it).
 
 Components:
-- vitaGL (https://github.com/Rinnegatamante/vitaGL), GPL-3.0, static link.
+- vitaGL (https://github.com/Rinnegatamante/vitaGL), LGPL-3.0-or-later, static link; licence text as in
+  vitaShaRK-LGPL-3.0.txt and GPL-3.0.txt. Its source is in the source zip.
+- pthread-embedded (https://github.com/vitasdk/pthread-embedded), LGPL-2.1-or-later, static link; licence text as in
+  FFmpeg/COPYING.LGPLv2.1. Its source is in the source zip.
 - vitaShaRK (https://github.com/Rinnegatamante/vitaShaRK), LGPL-3.0, static link; licence text in licenses/vitaShaRK-LGPL-3.0.txt.
   The complete corresponding source of this app (source zip) lets anyone relink it against a modified vitaShaRK.
 - xna-vita-framework (the XNA shim and Vita layer this port builds on, built from source with the app): MIT, Copyright (c) 2026
@@ -22,10 +24,10 @@ Components:
 - SQLite amalgamation (vita/third_party/sqlite): public domain.
 - minimp3 (https://github.com/lieff/minimp3): CC0. stb_vorbis (https://github.com/nothings/stb): MIT or public domain.
   Both are part of the xna-vita-framework sources.
-- libmspack: the LZX decoder in vita/src/x360/conv/lzx.cpp follows its lzxd.c, (C) 2003-2013 Stuart Caie, LGPL-2.1
-  (LGPL-2.1-libmspack.txt).
-- Velocity (https://github.com/hetelek/Velocity): the package reader in vita/src/x360/conv/stfs.cpp follows its StfsPackage,
-  GPL-3.0 (GPL-3.0.txt).
+- Velocity (https://github.com/hetelek/Velocity): the package reader linked into the app, the framework's
+  modules/x360conv/src/x360/conv/stfs.cpp (xna-vita-framework), follows its StfsPackage, GPL-3.0 (GPL-3.0.txt).
+- libmspack: the PC tool vita/tools/convert360/lzx.py (source only, not linked into the app) follows its lzxd.c,
+  (C) 2003-2013 Stuart Caie, LGPL-2.1 (LGPL-2.1-libmspack.txt).
 - .NET reference source: System.Random, ported in vita/src/x360/random360.cpp, MIT, (c) Microsoft Corporation (dotnet-MIT.txt).
 - DejaVu fonts (glyph images in the framework's achievement screen): Bitstream Vera licence (DejaVu-fonts.txt).
 - Inter font (glyph images in the guide screen): SIL Open Font License 1.1 (Inter-OFL-1.1.txt).

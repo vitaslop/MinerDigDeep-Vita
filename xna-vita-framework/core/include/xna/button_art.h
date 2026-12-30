@@ -15,7 +15,7 @@ ButtonStyle GetButtonStyle();
 // The 360 face button; the Vita picture is the one in the same position (A Cross, B Circle, X Square, Y Triangle).
 enum class FaceButton { A, B, X, Y };
 
-// A dark disc with the coloured Vita symbol, premultiplied RGBA8, w*h*4 bytes.
+// A dark disc with the coloured Vita symbol, RGBA8 with straight (not premultiplied) alpha as BlendMode::Alpha expects, w*h*4 bytes.
 void VitaButtonPixels(FaceButton b, int w, int h, std::vector<uint8_t>& out);
 
 // Overwrites a game's 360 button picture (an RGBA8 texture, at least 8x8) with the Vita one. False, texture untouched, when the

@@ -1,6 +1,8 @@
 // FW: achievements. The 360 side of achievements the console drew itself: the "Achievement unlocked" notification, its sound and
 // the Guide's achievement list. Layout, timing and wording are rebuilt from memory of the console (not measured); art, font
 // (DejaVu) and chime are our own. Opt in with AchievementsUI::Enable; see docs/ACHIEVEMENTS.md.
+// FW: COLLECTION-FEATURE-GATE. All of it shows only with the XNA Games Collection (<xna/collection_features.h>): while that says no, every
+// call here does nothing (IsEnabled stays false, notifications are dropped) and unlocks are only saved.
 #pragma once
 #include <string>
 #include <xna/achievements.h>
@@ -21,9 +23,14 @@ struct Guide {
 
 struct AchievementsUIOptions {
     bool sound = true;
-    std::string soundName;        // a sound the game loaded; empty = built-in chime
+    std::string soundName;        // a sound the game loaded; empty = built-in chime. A skin's own sound wins over both
     std::string backLabel = "B";  // button name shown on the list screen
     bool prewarm = true;          // one invisible draw on the first frame, so the first popup does not stall (nothing visible changes)
+    // FW: ACH-ORIGINAL-SKIN. Look, layout and timing from a skin folder (docs/ACHIEVEMENTS_360.md "Skin folder"). Empty skinDir =
+    // <skinRoot>/ach360/<era>. No such folder, or a bad one (one log line) = the built-in look, unchanged. Read on a worker thread;
+    // popups wait until it is ready.
+    std::string skinDir;
+    std::string skinRoot = "ux0:data/xcc";
 };
 
 // What is on screen, for games and tests.

@@ -25,10 +25,16 @@ struct AchievementPort {
 
     std::string collectionRoot = "ux0:data/xcc";    // changed by host tests only
     std::string appDir = "app0:";                   // "
+    std::string skinDir;                            // FW: ACH-ORIGINAL-SKIN. empty = <collectionRoot>/ach360/<era>, see AchievementsUIOptions
+
+    // FW: COLLECTION-FEATURE-GATE. -1 = look (popup, sound and list only with the collection, <xna/collection_features.h>). 1 / 0 = on / off
+    // without looking: host tests and the framework's own samples only (config key collectionFeatures).
+    int collectionFeatures = -1;
 };
 
-// Call once at load, after the backend is up and before the game builds its menu. Returns true when achievements are on; the port
-// shows its "Achievements" menu entry (Guide::ShowAchievements()) only then (also Achievements::IsInitialized()).
+// Call once at load, after the backend is up and before the game builds its menu. Returns true when unlocks are tracked and saved: hook
+// up the gameplay events then. The "Achievements" menu entry (Guide::ShowAchievements()) only when AchievementsUI::IsEnabled(): standalone
+// games normally track without showing anything.
 bool SetupAchievements(const AchievementPort& p);
 
 // "<collectionRoot>/profiles/pN/achievements" for the collection's signed-in profile; empty = default profile (shared folder).
@@ -36,3 +42,7 @@ std::string CollectionAchievementsDir(const std::string& collectionRoot);  // (i
 std::string DefaultProfileDir();  // the shared folder every game adds its gamerscore to
 
 }  // namespace xna
+
+// FW: GUIDE-ACH-JUMP. The two pop-ups (achievements_ui.cpp, achievements_c.cpp) set it; modules/guide reads it.
+extern "C" void xna_ach_popup_key_set(const char* key);
+extern "C" const char* xna_ach_popup_key(void);

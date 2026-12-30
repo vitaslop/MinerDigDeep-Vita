@@ -177,6 +177,9 @@ void Scenery::update(float deltaTime) {
 }
 
 namespace treefade {
+float kRadius = 98.0f;  // GAME: runtime (Options slider, setRadiusScale); 98 = the approved default
+float kEdge = 49.0f;
+void setRadiusScale(float s) { kRadius = 98.0f * s; kEdge = kRadius * 0.5f; }
 float smooth(float e0, float e1, float x) {
     if (x <= e0) return 0.0f;
     if (x >= e1) return 1.0f;

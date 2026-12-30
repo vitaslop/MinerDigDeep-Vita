@@ -27,6 +27,10 @@ struct Options {
     int musicVolume = 100;          // K25 percent of the original music level, 0..200 step 10 (key music_volume)
     int sfxVolume = 100;            // K25 percent of the original sound-effect level, 0..100 step 10 (key sfx_volume)
     bool treeSeeThrough = true;     // K27 front trees see-through near the tent / shop (key tree_see_through; false = original)
+    // GAME: sliders, percent of the original (100 = unchanged; keys tree_radius_pct, rumble_pct, shake_pct)
+    int treeRadiusPct = 100;        // see-through radius 50..200 (original 98 px at 100)
+    int rumblePct = 100;            // pad rumble strength 0..300
+    int shakePct = 100;             // camera shake 0..300
     // L1k: the game version is no longer an options key; it lives in game_version.cfg (gameVersionPath()).
 };
 // GAME: L1k selector file shared by both versions (game_select.h); default "ux0:data/MinerDigDeepVita/game_version.cfg".
@@ -39,7 +43,11 @@ void setOptionsPath(const std::string& path);
 const std::string& optionsPath();
 bool loadOptions(Options* o);                 // false = no file (defaults kept)
 bool saveOptions(const Options& o);           // temp file + rename, makes the parent folder
-void applyOptions(Minor& game);               // load the file into game (view area, trees, glyph style) + volumes (once after Minor exists)
+void setOptionsAsync(bool on);               // FW: true = saveOptions writes on a thread (call flushOptions before exit)
+void flushOptions();                         // waits for a pending options write
+// GAME: sink for "[opt] name old->new" lines (main360 sets it to its logf_); nullptr = no logging
+void setOptionsLog(void (*fn)(const char* line));
+void applyOptions(Minor& game);              // load the file into game (view area, trees, glyph style) + volumes (once after Minor exists)
 
 // One 360 menu stick step: the C# "menuChange += dt * 10 * stick.Y" with the 0.01 dead zone (0 when idle).
 inline float stickRepeat(float menuChange, float deltaTime) {

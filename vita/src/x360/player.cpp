@@ -3,6 +3,7 @@
 #include "x360/player.h"
 #include <algorithm>
 #include <cmath>
+#include "x360/devtune.h"
 #include "x360/random360.h"
 #include <xna/content.h>
 #include <xna/sprite_batch.h>
@@ -109,7 +110,7 @@ void Player::saveData(xna::BinaryWriter& w) const {
 }
 
 // Appends to items like the C# (the game always loads into a fresh Player).
-void Player::loadData(xna::BinaryReader& r) {
+bool Player::loadData(xna::BinaryReader& r) {
     loadObjData(r);
     DiedByBoulder = false;
     DiedByFall = false;
@@ -137,15 +138,26 @@ void Player::loadData(xna::BinaryReader& r) {
     currentItemUsable_ = r.ReadBoolean();
     maxFallSpeed = (float)r.ReadDouble();
     fuelConsuptionRate = (float)r.ReadDouble();
+    // R3: bounded counts and item types (Item's constructor indexes itemTextures[128]); false = reject the save
+    const int kMaxItems = 4096;
     int num = r.ReadInt32();
+    if (r.fail() || num < 0 || num > kMaxItems) return false;
     for (int i = 0; i < num && !r.fail(); i++) {
-        Item item((Items)r.ReadInt32());
+        const int type = r.ReadInt32();
+        if (type < 0 || type >= (int)Items::Count) return false;
+        Item item((Items)type);
         item.count = r.ReadInt32();
         items_.push_back(item);
     }
     int num2 = r.ReadInt32();
-    for (int j = 0; j < num2 && !r.fail(); j++) collectedItems_.push_back((Items)r.ReadInt32());
+    if (r.fail() || num2 < 0 || num2 > kMaxItems) return false;
+    for (int j = 0; j < num2 && !r.fail(); j++) {
+        const int type = r.ReadInt32();
+        if (type < 0 || type >= (int)Items::Count) return false;
+        collectedItems_.push_back((Items)type);
+    }
     grabHook_.loadData(r);
+    return !r.fail();
 }
 
 int Player::getFuelCapacity() const {
@@ -364,7 +376,7 @@ void Player::update(float deltaTime, int deltaMS, World& world) {
     if (lanternOil_ < 0) lanternOil_ = 0;
     if (lanternOil_ > lanternOilMaximum_) lanternOil_ = lanternOilMaximum_;
 
-    velocity.Y += (float)kTileSize * 80.0f * deltaTime;
+    velocity.Y += (float)kTileSize * 80.0f * g_dev.grav * deltaTime;  // GAME: dev gravity scale
     if (velocity.Y * deltaTime > (float)kTileSize) velocity.Y = (float)kTileSize / deltaTime;
     if (!world.mapCollision((int)position.X + kTileSize / 2, (int)position.Y, (int)size.X - kTileSize, (int)size.Y, 22) ||
         velocity.Y > maxFallSpeed) {
@@ -393,16 +405,16 @@ void Player::update(float deltaTime, int deltaMS, World& world) {
     bool flag2 = false;
     if (!controls[2] || !controls[3]) {
         if (controls[2]) {
-            velocity.X -= moveAccelerate_ * deltaTime * horizontalAmount;
+            velocity.X -= moveAccelerate_ * g_dev.move * deltaTime * horizontalAmount;
             flag2 = true;
-            if (velocity.X < 0.0f - moveSpeed_) velocity.X = 0.0f - moveSpeed_;
+            if (velocity.X < 0.0f - moveSpeed_ * g_dev.move) velocity.X = 0.0f - moveSpeed_ * g_dev.move;  // GAME: dev move scale
             lastXDirection_ = -1;
             lastDirection_ = DIR4_LEFT;
         }
         if (controls[3]) {
-            velocity.X += moveAccelerate_ * deltaTime * horizontalAmount;
+            velocity.X += moveAccelerate_ * g_dev.move * deltaTime * horizontalAmount;
             flag2 = true;
-            if (velocity.X > moveSpeed_) velocity.X = moveSpeed_;
+            if (velocity.X > moveSpeed_ * g_dev.move) velocity.X = moveSpeed_ * g_dev.move;
             lastXDirection_ = 1;
             lastDirection_ = DIR4_RIGHT;
         }
@@ -416,7 +428,7 @@ void Player::update(float deltaTime, int deltaMS, World& world) {
     if (controls[4] && touchingFloor && !onLadder_ && !isJumping_ && velocity.Y != -120.0f * kGameScale &&
         velocity.Y != 300.0f * kGameScale && !playerSprite_.isAnimPlaying(&grabhookAnim_)) {
         playerSprite_.play(&jumpAnim_);
-        velocity.Y = jumpSpeed_;
+        velocity.Y = jumpSpeed_ * g_dev.jump;  // GAME: dev jump scale
         isJumping_ = true;
         if (OnElevator) position.Y -= (float)(kTileSize / 2 + kTileSize / 8);
         float num = (float)rnd.NextDouble() * 0.1f;
@@ -558,6 +570,7 @@ void Player::update(float deltaTime, int deltaMS, World& world) {
 
 int Player::dig(float digRate, float deltaTime, World& world) {
     const float s = kGameScale;
+    digRate *= g_dev.dig;  // GAME: dev dig-rate scale
     int r = -1;
     if (lastDirection_ == DIR4_LEFT)
         r = world.dig((int)position.X - (int)(6.0f * s), (int)position.Y + (int)(size.Y / 1.5f), deltaTime * digRate, true);

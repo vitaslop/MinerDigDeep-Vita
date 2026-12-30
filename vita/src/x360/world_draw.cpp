@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <vector>
 #include "x360/tile_order.h"
+#include "x360/devtune.h"
 
 namespace x360 {
 
@@ -310,6 +311,11 @@ void drawWorld(const World& world, xna::SpriteBatch& sb, xna::Vector2 camera, xn
     int num4 = num2 + (int)cameraSize.Y / tileSize + 2;
     if (num3 >= mapWidth) num3 = mapWidth - 1;
     if (num4 >= mapHeight) num4 = mapHeight - 1;
+    if (x360::g_dev.cull < 1.0f) {  // GAME: dev draw extent: drop the outer tile rings, same share each side (1 = original)
+        const float keep = (1.0f - x360::g_dev.cull) * 0.5f;
+        const int cx = (int)((num3 - num) * keep), cy = (int)((num4 - num2) * keep);
+        num += cx; num3 -= cx; num2 += cy; num4 -= cy;
+    }
     if (layer == DL_Objects && g.groupTiles) {
         // K24: every Objects sprite fills exactly its own tile (grass, ladder), so drawing them grouped by texture gives
         // the same pixels; the teleporter's swirl is a sprite of its own, so a teleporter in view keeps tile order.

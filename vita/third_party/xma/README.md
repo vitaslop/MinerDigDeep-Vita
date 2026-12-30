@@ -14,7 +14,7 @@ Decodes the Xbox 360 sound data (XMA2) of the player's own package on the Vita. 
   libavcodec decode framework, frames, audio FIFO, memory and log, plus a 3-function C API).
 - Build: compile every `ffmpeg/**/*.c` except `ffmpeg/libavutil/tx_template.c` (it is `#include`d by `tx_float.c`) and
   `xma_api.c` as C (gnu11) with `-DHAVE_AV_CONFIG_H -I<this dir> -I<this dir>/ffmpeg`. ~200 KB of object code on x86-64.
-- Check: `vita/tests/x360_conv/run.sh` decodes all 33 sounds of the real package and compares with `ffmpeg -i x.xma`
+- Check: `vita/tests/x360_xma/run.sh` decodes all 33 sounds of the real package (as converted by xvc) and compares with `ffmpeg -i x.xma`
   (FFmpeg 8.0.1 build): 17,085,440 samples, 2,023 differ, max difference 1 LSB (float rounding: C code here vs SIMD there).
 - Thread safety: the decoder's static tables are initialised on first open without a lock (HAVE_PTHREADS 0): open the
   first decoder on one thread before others may open one.

@@ -1,26 +1,39 @@
-# Miner Dig Deep for PS Vita 00.04
+# Miner Dig Deep for PS Vita 0.90
 
-Unofficial fan-made port. No game files included: copy your own Xbox 360 file
-`246447906ABC96AE73DA27729287EDBC1531E4A958` (no renaming needed) to `ux0:data/MinerDigDeepVita/`, install the VPK,
-start. `libshacccg.suprx` is required. Full steps: README.md.
+An unofficial fan port of the Xbox 360 indie game *Miner Dig Deep*. You need your own copy of the game.
 
-The game logic was rewritten in C++ from the original game's decompiled code, and the game's written text is included in
-it. This is a derivative work made without the authors' permission; it will be taken down if they ask.
+Made with heavy use of AI: most of the code was written by AI tools under human direction.
 
-## New since 00.03
-- Inside a games collection, opening the Xbox Guide no longer also presses Start in the game. Nothing else changes for the standalone app.
+## What you need
+- Your Xbox 360 game file, `246447906ABC96AE73DA27729287EDBC1531E4A958`. Put it in `ux0:data/MinerDigDeepVita/`.
+- `libshacccg.suprx` in `ur0:data/`. The [ShaRKBR33D](https://github.com/Rinnegatamante/ShaRKBR33D/releases) app installs it for you.
 
-## New in 00.03
-- Help and options screens run at 60 fps (a help page dropped to 32).
-- A save that was cut off by a crash or power loss is now restored at the next start.
-- A damaged save loads its last good copy.
-- Clear on-screen message when the game file is missing or wrong.
-- Optional PC (Steam) version as an extra, converted on the Vita from your own copy, with its own LiveArea button.
-- Less writing to the memory card while playing.
+## Install
+Install `MinerDigDeepVita-00.90.vpk` with VitaShell and start the game. The first start takes about a minute to convert your game file.
+
+**Updating from 00.04:** install the new version over the old one. Don't delete the old bubble first. Your saves and settings stay, and you don't need the game file again.
+
+## Controls
+- Left stick or D-pad: move, climb, aim up or down
+- Square: dig, enter the shop, save at the tent, use a teleporter
+- Cross: jump
+- Circle: use your item
+- R: put the item away
+- Triangle: inventory
+- START: main menu
+- L + R + SELECT underground: get unstuck
+
+## What's new
+- The game runs much more smoothly, close to 60 fps (99% of frames within 17.14 ms, slowest 29.01 ms, measured on a PS TV with a slightly older build).
+- Saving and changing options no longer freeze the game for a moment.
+- If the Vita loses power while saving, the game goes back to your last good save.
+- You can turn off the see-through trees near the tent and shop, and adjust rumble and camera shake.
+- Trees no longer lose their leaves after loading a save.
+- The "stuck" screen no longer closes by itself.
+- New LiveArea page. The Steam button is gone because it didn't work. If you already set up the PC version, it is still in the main menu as "PC version".
 
 ## Known issues
-- Tested on one retail Vita (3.65) only.
-- Short stretches at about 50 fps on the surface; saving and loading pause for up to half a second.
-- Music can slow down or loop wrongly after going down into the mine.
-- The see-through patch in the trees near the tent and shop (a port addition, not the lantern) cannot be turned off yet.
-- The PC version does not match the original in every detail.
+- Only tested on one Vita and one PS TV.
+- The music may slow down or loop wrongly after you go down into the mine.
+
+Source code: `MinerDigDeepVita-source.zip`, licensed GPL-3.0-or-later. Made without the original authors' permission; more in the README.

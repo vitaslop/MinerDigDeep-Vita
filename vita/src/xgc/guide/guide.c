@@ -3,7 +3,7 @@
 // [g] research/360/guide.md, [b] blades.md, [n] nxe_kinect.md 2b/3, [m] metro.md, GUESS = not found in the research.
 #include "guide.h"
 #include "guide_font.h"
-#include "../font360.h"
+#include "font360.h"
 #define F360_TEX 1000   // guide_vita2d.c: the current 360 pack's texture
 #include <stdio.h>
 #include <stdlib.h>
@@ -153,7 +153,7 @@ static const char *const COMBO_KEY[GCOMBO_COUNT] = { "press", "hold", "select_ho
 // Backspace / Space bars, and on the Symbols / Accents pages a 10-key row below the bars. NXE (and Blades: no Blades
 // capture, NXE used) = QWERTY, refvid2/SPEC.md 2.5 t8-39.0.jpg + kb_nxe_520.5/521.5.png; Metro = alphabetical,
 // windowsreport chrome_1UHSpwb7lw.png ("Change Gamertag"). Grid: kb_r 0-3 keys, 4 bars, 5 extra row; kb_c 0 = left
-// side buttons, 1-10 keys, 11 = right side buttons. LT (left middle) shows the next page, RT the previous one.
+// side buttons, 1-10 keys, 11 = right side buttons. LT (left middle) = Symbols, RT = Accents; again = Alphabet.
 enum { KP_ALPHA, KP_SYM, KP_ACC };
 static const char *const KB_PAGE[3] = { "Alphabet", "Symbols", "Accents" };
 static const char *const KB_ALPHA[2][2][4] = {   // [metro][caps]
@@ -315,6 +315,7 @@ static const char *game_name(int i, int *inst, int *rec) {
     if (G.e.game_count) { *inst = *rec = 0; return G.e.game_name ? G.e.game_name(G.e.ctx, i, inst, rec) : 0; }
     *inst = G.games[i].installed; *rec = G.games[i].recent; return G.games[i].name;
 }
+const char *guide_cfg_game_name(int i) { return i >= 0 && i < G.ngames ? G.games[i].name : 0; }   // FW: GUIDE-QUICKLAUNCH
 static void add(GPane *p, const char *label, int kind, int arg) {
     if (p->n >= K_MAXITEMS) return;
     snprintf(p->it[p->n].label, sizeof p->it[0].label, "%s", label); p->it[p->n].kind = kind; p->it[p->n].arg = arg; p->n++;
@@ -365,6 +366,16 @@ static int get_val(int gs) { return gs == GS_COMBO ? G.s.combo : gs == GS_ERA ? 
 
 // ---- cfg -------------------------------------------------------------------------------------------------------
 static int key_index(const char *v, const char *const *keys, int n) { for (int i = 0; i < n; i++) if (!strcmp(v, keys[i])) return i; return -1; }
+// FW: guide (origin: FW-GUIDE-ACH-OVERLAY) in-game achievement list data (modal 3). Files: <dir>/lists/<id>.json (list), <dir>/<id>.ach
+// ("key<TAB>unix time" per earned), awards: <dir>/<id>.avr (avatar module save, "u<TAB>key<TAB>time") + optional <dir>/lists/<id>.awards.tsv (key<TAB>name<TAB>description).
+typedef struct { char key[48], name[64], desc[160], icon[96]; int score, earned, secret, itex; long t; } AchItem;   // FW: icon = path relative to the list JSON, itex = icon texture (0 = generic tile)
+static char ach_icon_dir[256]; static int ach_icon_used;
+#define ACH_MAX 128
+static AchItem ach_it[ACH_MAX]; static int ach_n, ach_sel, ach_top, ach_awards, ach_gs_earned, ach_gs_total, ach_mode;
+static char ach_cfg_dir[160], ach_cfg_id[64], ach_cfg_list[160];
+static char ach_look_cfg[64], ach_look_dir[160];   // guide.cfg look_theme / look_dir (shared look override)
+void guide_set_ach_overlay(int mode) { ach_mode = mode >= GACH_AUTO && mode <= GACH_FORCE ? mode : GACH_AUTO; }
+
 int guide_read_cfg(const char *path) {
     FILE *f = path ? fopen(path, "rb") : 0; char line[256];
     if (!f) return -1;
@@ -380,6 +391,12 @@ int guide_read_cfg(const char *path) {
         else if (!strcmp(line, "legend")) G.s.legend = !strcmp(v, "vita");
         else if (!strcmp(line, "swap")) G.s.swap = atoi(v) != 0;
         else if (!strcmp(line, "profile")) snprintf(G.cfg_profile, sizeof G.cfg_profile, "%s", v);
+        else if (!strcmp(line, "ach_dir")) snprintf(ach_cfg_dir, sizeof ach_cfg_dir, "%s", v);
+        else if (!strcmp(line, "ach_id")) snprintf(ach_cfg_id, sizeof ach_cfg_id, "%s", v);
+        else if (!strcmp(line, "ach_list")) snprintf(ach_cfg_list, sizeof ach_cfg_list, "%s", v);
+        else if (!strcmp(line, "look_theme")) snprintf(ach_look_cfg, sizeof ach_look_cfg, "%s", v);
+        else if (!strcmp(line, "look_dir")) snprintf(ach_look_dir, sizeof ach_look_dir, "%s", v);
+        else if (!strcmp(line, "ach_overlay")) guide_set_ach_overlay(!strcmp(v, "off") ? GACH_OFF : !strcmp(v, "force") ? GACH_FORCE : GACH_AUTO);
         else if (!strcmp(line, "title")) snprintf(G.cfg_title, sizeof G.cfg_title, "%s", v);
         else if (!strcmp(line, "game") && G.ngames < 64) {   // game=<recent>|<installed>|<name>
             GGame *g = &G.games[G.ngames]; char *a = strchr(v, '|'), *b = a ? strchr(a + 1, '|') : 0;
@@ -395,6 +412,12 @@ int guide_write_cfg(const char *path, const char *ttl) {
     fprintf(f, "# Xbox Guide settings (loader/guide/guide.c)\nera=%s\ndash_era=%s\ncombo=%s\nlegend=%s\nswap=%d\nprofile=%s\n",
             ERA_KEY[G.s.era], ERA_KEY[G.dash_era], COMBO_KEY[G.s.combo], G.s.legend ? "vita" : "xbox", G.s.swap, profile());
     if (ttl && *ttl) fprintf(f, "title=%s\n", ttl);
+    // FW: guide: keep the loader's ach_* / look keys (a settings rewrite used to drop them)
+    if (ach_cfg_dir[0]) fprintf(f, "ach_dir=%s\n", ach_cfg_dir);
+    if (ach_cfg_id[0]) fprintf(f, "ach_id=%s\n", ach_cfg_id);
+    if (ach_cfg_list[0]) fprintf(f, "ach_list=%s\n", ach_cfg_list);
+    if (ach_look_cfg[0]) fprintf(f, "look_theme=%s\n", ach_look_cfg);
+    if (ach_look_dir[0]) fprintf(f, "look_dir=%s\n", ach_look_dir);
     for (int i = 0, n = game_count(); i < n; i++) { int in, rc; const char *nm = game_name(i, &in, &rc); if (nm) fprintf(f, "game=%d|%d|%s\n", rc, in, nm); }
     return fclose(f) ? -1 : 0;
 }
@@ -529,15 +552,195 @@ static void show_box(int bx) {
     if (bx == BX_HOME || bx == BX_OFF) guide_message_box(t, BOX_TEXT[bx][1], yn, 2, 1, 2, internal_box, (void *)(intptr_t)bx);   // focus No [g 1.5]
     else guide_message_box(t, BOX_TEXT[bx][1], ok, 1, 0, bx == BX_PROFILE ? 0 : 3, internal_box, (void *)(intptr_t)bx);
 }
+// ---- FW: guide (origin: FW-GUIDE-ACH-OVERLAY) achievement / awards list ----------------------------------------------
+static char *ach_slurp(const char *path, long *len) {
+    FILE *f = fopen(path, "rb"); char *b; long n;
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
+    if (n <= 0 || n > 262144 || !(b = (char *)malloc((size_t)n + 1))) { fclose(f); return 0; }
+    n = (long)fread(b, 1, (size_t)n, f); fclose(f); b[n] = 0; *len = n; return b;
+}
+static const char *ach_find(const char *s, const char *e, const char *key) {   // value start after `"key" :` inside [s,e), or NULL
+    size_t kl = strlen(key);
+    for (const char *p = s; p + kl + 2 < e; p++) {
+        if (*p != '"' || (p > s && p[-1] == '\\') || strncmp(p + 1, key, kl) || p[kl + 1] != '"') continue;
+        const char *q = p + kl + 2; while (q < e && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) q++;
+        if (q < e && *q == ':') { q++; while (q < e && (*q == ' ' || *q == '\t' || *q == '\r' || *q == '\n')) q++; return q; }
+    }
+    return 0;
+}
+static void ach_jstr(const char *s, const char *e, const char *key, char *out, int cap) {
+    const char *p = ach_find(s, e, key); int n = 0; out[0] = 0;
+    if (!p || *p != '"') return;
+    for (p++; p < e && *p != '"' && n < cap - 4; p++) {
+        if (*p == '\\' && p + 1 < e) {
+            p++;
+            if (*p == 'n') out[n++] = ' ';
+            else if (*p == 'u' && p + 4 < e) {
+                unsigned u = (unsigned)strtoul((char[5]){ p[1], p[2], p[3], p[4], 0 }, 0, 16); p += 4;
+                if (u < 0x80) out[n++] = (char)u;
+                else if (u < 0x800) { out[n++] = (char)(0xC0 | (u >> 6)); out[n++] = (char)(0x80 | (u & 63)); }
+                else { out[n++] = (char)(0xE0 | (u >> 12)); out[n++] = (char)(0x80 | ((u >> 6) & 63)); out[n++] = (char)(0x80 | (u & 63)); }
+            } else out[n++] = *p;
+        } else out[n++] = *p;
+    }
+    out[n] = 0;
+}
+static void ach_path(char *out, size_t cap, const char *sub, const char *id, const char *ext) {
+    // FW: a non-empty host-supplied ach_dir wins over a (possibly stale, LiveArea bubble) guide.cfg ach_dir; cfg is the fallback
+ const char *hd = G.e.ach_dir ? G.e.ach_dir(G.e.ctx) : 0;
+ const char *d = (hd && hd[0]) ? hd : ach_cfg_dir[0] ? ach_cfg_dir : 0;
+    if (!d || !*d) d = "ux0:data/xnafw_profile";
+    snprintf(out, cap, "%s/%s%s%s", d, sub, id, ext);
+}
+static const char *ach_id(void) { if (ach_cfg_id[0]) return ach_cfg_id; { const char *i = G.e.ach_title ? G.e.ach_title(G.e.ctx) : 0; return i && *i ? i : ach_cfg_id; } }   // guide.cfg ach_id overrides the host
+static void ach_sort(void) {   // earned first (newest first), then locked, then secret (the 360 order)
+    for (int i = 1; i < ach_n; i++) {
+        AchItem x = ach_it[i]; int j = i;
+        #define ACH_RANK(a) ((a).earned ? 0 : (a).secret ? 2 : 1)
+        while (j > 0 && (ACH_RANK(ach_it[j - 1]) > ACH_RANK(x) || (ACH_RANK(ach_it[j - 1]) == ACH_RANK(x) && x.earned && ach_it[j - 1].t < x.t))) { ach_it[j] = ach_it[j - 1]; j--; }
+        ach_it[j] = x;
+    }
+}
+// FW: guide (origin: FW-GUIDE-ACH-OVERLAY) shared look override: <look_dir>/<theme>.ach.spec (+ .ach.xtx sprite sheet), docs/GUIDE_ACH_LOOK.md.
+// Read once per open (bounded 2 KiB, no per-frame work); any missing/invalid part leaves the built-in value.
+typedef struct { int on, rows, tex; float px, py, pw, ph, row_h, fs; int has_tile[2]; float tile[2][4]; uint32_t bg0, bg1, txt, acc; int has_bg0, has_bg1, has_txt, has_acc; float tw, th; } AchLook;
+static AchLook ach_look; static char ach_look_tex_path[256]; static int ach_look_tex_id, ach_look_tex_w, ach_look_tex_h;
+static int look_rgb(const char *v, uint32_t *out) {
+    char *e; unsigned long x; if (strlen(v) < 6) return 0;
+    x = strtoul(v, &e, 16); if (e != v + 6 || (*e && *e != '\r' && *e != '\n')) return 0; *out = (uint32_t)x; return 1;
+}
+static void ach_look_load(void) {
+    char path[256], buf[2049], *l; FILE *f; size_t n; AchLook k; const char *dir = ach_look_dir[0] ? ach_look_dir : "ux0:data/xcc/shared/look";
+    memset(&k, 0, sizeof k); k.rows = 5; k.px = 120; k.py = 52; k.pw = 720; k.ph = 440; k.row_h = 64; k.fs = 1; ach_look = k;
+    snprintf(path, sizeof path, "%s/%s.ach.spec", dir, ach_look_cfg[0] ? ach_look_cfg : "default");
+    f = fopen(path, "rb"); if (!f) return;
+    n = fread(buf, 1, 2048, f); fclose(f); buf[n] = 0;
+    for (l = strtok(buf, "\n"); l; l = strtok(0, "\n")) {
+        char *eq = strchr(l, '='), *v; float a, b, c, d; if (!eq || l[0] == '#') continue;
+        *eq = 0; v = eq + 1;
+        if (!strcmp(l, "panel") && sscanf(v, "%f,%f,%f,%f", &a, &b, &c, &d) == 4 && c >= 300 && d >= 160 && a >= 0 && b >= 0 && a + c <= 960 && b + d <= 544) { k.px = a; k.py = b; k.pw = c; k.ph = d; }
+        else if (!strcmp(l, "row_h") && sscanf(v, "%f", &a) == 1 && a >= 24 && a <= 120) k.row_h = a;
+        else if (!strcmp(l, "rows") && sscanf(v, "%f", &a) == 1 && a >= 1 && a <= 12) k.rows = (int)a;
+        else if (!strcmp(l, "font_scale") && sscanf(v, "%f", &a) == 1 && a >= 0.5f && a <= 2) k.fs = a;
+        else if ((!strcmp(l, "earned_tile") || !strcmp(l, "locked_tile")) && sscanf(v, "%f,%f,%f,%f", &a, &b, &c, &d) == 4 && a >= 0 && b >= 0 && c > 0 && d > 0) {
+            int i = l[0] == 'l'; k.has_tile[i] = 1; k.tile[i][0] = a; k.tile[i][1] = b; k.tile[i][2] = c; k.tile[i][3] = d;
+        }
+        else if (!strcmp(l, "bg_top")) k.has_bg0 = look_rgb(v, &k.bg0);
+        else if (!strcmp(l, "bg_bottom")) k.has_bg1 = look_rgb(v, &k.bg1);
+        else if (!strcmp(l, "text")) k.has_txt = look_rgb(v, &k.txt);
+        else if (!strcmp(l, "accent")) k.has_acc = look_rgb(v, &k.acc);
+    }
+    if (86 + k.rows * k.row_h + 44 > k.ph) return;   // rows do not fit the panel: whole file ignored, built-in look
+    if ((k.has_tile[0] || k.has_tile[1]) && G.have_d && G.d.tex_load) {
+        snprintf(path, sizeof path, "%s/%s.ach.xtx", dir, ach_look_cfg[0] ? ach_look_cfg : "default");
+        if (strcmp(path, ach_look_tex_path)) { snprintf(ach_look_tex_path, sizeof ach_look_tex_path, "%s", path); ach_look_tex_id = G.d.tex_load(G.d.ctx, path, &ach_look_tex_w, &ach_look_tex_h); }
+        k.tex = ach_look_tex_id; k.tw = (float)ach_look_tex_w; k.th = (float)ach_look_tex_h;
+        if (k.tex <= 0 || k.tw <= 0 || k.th <= 0) { k.tex = 0; k.has_tile[0] = k.has_tile[1] = 0; }
+    } else k.has_tile[0] = k.has_tile[1] = 0;
+    k.on = 1; ach_look = k;
+}
+static int ach_rows(void) { return ach_look.on ? ach_look.rows : 5; }
+static int ach_load(int awards) {
+    const char *id = ach_id(); char path[256], *b; long n; const char *e;
+    ach_n = ach_gs_earned = ach_gs_total = 0;
+    if (!id || !*id) return 0;
+    if (!awards) {
+        ach_path(path, sizeof path, "lists/", id, ".json"); b = ach_slurp(path, &n);
+        if (!b) { snprintf(path, sizeof path, "%s", ach_cfg_list[0] ? ach_cfg_list : "app0:achievements.json"); b = ach_slurp(path, &n); }
+        if (!b) return 0;
+        { char *sl = strrchr(path, '/'); size_t dl = sl ? (size_t)(sl - path) : 0; if (dl >= sizeof ach_icon_dir) dl = 0; memcpy(ach_icon_dir, path, dl); ach_icon_dir[dl] = 0; }
+        e = b + n;
+        const char *p = ach_find(b, e, "achievements");
+        while (p && p < e && ach_n < ACH_MAX) {
+            const char *o = strchr(p, '{'); if (!o || o >= e) break;
+            const char *c = o + 1; int instr = 0;
+            for (; c < e && (instr || *c != '}'); c++) { if (*c == '"' && c[-1] != '\\') instr = !instr; }
+            AchItem *a = &ach_it[ach_n]; memset(a, 0, sizeof *a);
+            ach_jstr(o, c, "key", a->key, sizeof a->key); ach_jstr(o, c, "name", a->name, sizeof a->name); ach_jstr(o, c, "description", a->desc, sizeof a->desc); ach_jstr(o, c, "icon", a->icon, sizeof a->icon);
+            const char *v = ach_find(o, c, "gamerScore"); a->score = v ? atoi(v) : 0;
+            v = ach_find(o, c, "displayBeforeEarned"); a->secret = v && !strncmp(v, "false", 5);
+            if (a->key[0]) { if (!a->name[0]) { char kk[48]; memcpy(kk, a->key, sizeof kk); snprintf(a->name, sizeof a->name, "%s", kk); } ach_n++; }
+            p = c + 1;
+        }
+        free(b);
+        ach_path(path, sizeof path, "", id, ".ach"); b = ach_slurp(path, &n);
+        if (b) {
+            for (char *l = strtok(b, "\n"); l; l = strtok(0, "\n")) {
+                char *t = strchr(l, '\t'); long tm = 0; if (t) { *t = 0; tm = atol(t + 1); }
+                for (int i = 0; i < ach_n; i++) if (!strcmp(ach_it[i].key, l)) { ach_it[i].earned = 1; ach_it[i].t = tm; }
+            }
+            free(b);
+        }
+    } else {
+        ach_path(path, sizeof path, "lists/", id, ".awards.tsv"); b = ach_slurp(path, &n);
+        if (b) {
+            for (char *l = strtok(b, "\n"); l && ach_n < ACH_MAX; l = strtok(0, "\n")) {
+                char *t1 = strchr(l, '\t'), *t2 = t1 ? strchr(t1 + 1, '\t') : 0; size_t L = strlen(l);
+                if (L && l[L - 1] == '\r') l[L - 1] = 0;
+                if (!t1 || l[0] == '#') continue;
+                if (t2) *t2 = 0;
+                *t1 = 0; AchItem *a = &ach_it[ach_n]; memset(a, 0, sizeof *a);
+                snprintf(a->key, sizeof a->key, "%s", l); snprintf(a->name, sizeof a->name, "%s", t1 + 1);
+                if (t2) snprintf(a->desc, sizeof a->desc, "%s", t2 + 1);
+                ach_n++;
+            }
+            free(b);
+        }
+        ach_path(path, sizeof path, "", id, ".avr"); b = ach_slurp(path, &n);
+        if (b) {
+            for (char *l = strtok(b, "\n"); l; l = strtok(0, "\n")) {
+                if (l[0] != 'u' || l[1] != '\t') continue;
+                char *k = l + 2, *t = strchr(k, '\t'); long tm = 0; if (t) { *t = 0; tm = atol(t + 1); }
+                int hit = 0;
+                for (int i = 0; i < ach_n; i++) if (!strcmp(ach_it[i].key, k)) { ach_it[i].earned = 1; ach_it[i].t = tm; hit = 1; }
+                if (!hit && ach_n < ACH_MAX) { AchItem *a = &ach_it[ach_n++]; memset(a, 0, sizeof *a); snprintf(a->key, sizeof a->key, "%s", k); snprintf(a->name, sizeof a->name, "%s", k); a->earned = 1; a->t = tm; }
+            }
+            free(b);
+        }
+    }
+    for (int i = 0; i < ach_n; i++) { ach_gs_total += ach_it[i].score; if (ach_it[i].earned) ach_gs_earned += ach_it[i].score; }
+    ach_sort();
+    return ach_n;
+}
+// FW: per-achievement icons: read once per overlay open (at most 32, 64x64 only, no per-frame IO), freed on close. Any failure = generic tile.
+static void ach_icons_free(void) {
+    if (ach_icon_used && G.have_d && G.d.icon_free_all) G.d.icon_free_all(G.d.ctx);
+    ach_icon_used = 0; for (int i = 0; i < ach_n; i++) ach_it[i].itex = 0;
+}
+static void ach_icons_load(void) {
+    int cnt = 0; ach_icon_used = 0;
+    if (ach_awards || !G.have_d || !G.d.icon_load || !G.d.icon_free_all) return;
+    for (int i = 0; i < ach_n && cnt < 32; i++) {
+        AchItem *a = &ach_it[i]; char p[384]; int w = 0, h = 0, id; a->itex = 0;
+        // FW: an "app0:" prefix is accepted as-is (lists/<id>.json carries app0: icon paths); any other ':' , '/' start, '..' or '\' stays rejected
+        int app0 = !strncmp(a->icon, "app0:", 5);
+        if (!a->icon[0] || a->icon[0] == '/' || strstr(a->icon, "..") || strchr(a->icon + (app0 ? 5 : 0), ':') || strchr(a->icon, '\\') || (app0 && !a->icon[5] )) continue;
+        if (app0) snprintf(p, sizeof p, "%s", a->icon);
+        else snprintf(p, sizeof p, "%s%s%s", ach_icon_dir, ach_icon_dir[0] ? "/" : "", a->icon);
+        cnt++;
+        id = G.d.icon_load(G.d.ctx, p, &w, &h); if (id > 0) ach_icon_used = 1;
+        if (id > 0 && w == 64 && h == 64) a->itex = id;
+    }
+}
+int guide_show_achievements(int awards) {
+    if (G.modal || !ach_load(awards)) return 0;
+    ach_awards = awards; ach_sel = ach_top = 0; ach_look_load(); ach_icons_load();
+    G.modal = 3; G.t_modal = G.now; G.modal_only = G.state == GUIDE_CLOSED;
+    return 1;
+}
+void guide_test_card(void) { show_box(BX_PROFILE); }   // test plan only
 static void activate(GPane *p) {
     if (!p->n) return;
     GItem *it = &p->it[p->sel];
     switch (it->kind) {
     case IK_ACT: if (it->arg == GA_DASHBOARD && title()) { show_box(BX_HOME); break; }   // same confirm as Y [g 1.5]; over the dashboard: straight home
         guide_close(); if (G.e.action) G.e.action(G.e.ctx, it->arg, 0); break;
-    case IK_SYS: if (can(it->arg)) { guide_close(); G.e.action(G.e.ctx, it->arg, 0); } else show_box(it->arg == GA_ACHIEVE ? BX_ACH : it->arg == GA_DOWNLOADS ? BX_DOWNLOADS : BX_LIVE); break;
+    case IK_SYS: if (it->arg == GA_ACHIEVE && ach_mode != GACH_OFF && (!can(it->arg) || ach_mode == GACH_FORCE) && guide_show_achievements(0)) break;   // FW: guide overlay
+        if (can(it->arg)) { guide_close(); G.e.action(G.e.ctx, it->arg, 0); } else show_box(it->arg == GA_ACHIEVE ? BX_ACH : it->arg == GA_DOWNLOADS ? BX_DOWNLOADS : BX_LIVE); break;
     case IK_RECENT: guide_close(); if (G.e.action) G.e.action(G.e.ctx, GA_LAUNCH, it->arg); break;
-    case IK_BOX: case IK_MUSIC: show_box(it->arg); break;
+    case IK_BOX: case IK_MUSIC: if (it->arg == BX_AWARDS && ach_mode != GACH_OFF && guide_show_achievements(1)) break;   // FW: guide overlay
+        show_box(it->arg); break;
     case IK_PROFILE: show_box(BX_PROFILE); break;
     case IK_TURN_OFF: show_box(BX_OFF); break;
     case IK_BANNER: guide_close(); break;                        // back to the game
@@ -580,12 +783,12 @@ static void kb_backspace(void) {
     int e = G.kb_caret; if (!e) return;
     kb_caret_move(-1); memmove(G.kb_text + G.kb_caret, G.kb_text + e, G.kb_len - e + 1); G.kb_len -= e - G.kb_caret;
 }
-static void kb_page(int d) { G.kb_mode = (G.kb_mode + 3 + d) % 3; if (G.kb_r >= kb_nrows()) G.kb_r = 4; }
+static void kb_page(int page) { G.kb_mode = G.kb_mode == page ? KP_ALPHA : page; if (G.kb_r >= kb_nrows()) G.kb_r = 4; }   // each control has its own page; again = back to Alphabet
 static void kb_key(void) {
-    if (G.kb_c == 0 || G.kb_c == 11) {   // side buttons: Left/Cursor, next page (LT), Caps | Right/Cursor, previous page (RT), Done
+    if (G.kb_c == 0 || G.kb_c == 11) {   // side buttons: Left/Cursor, Symbols (LT), Caps | Right/Cursor, Accents (RT), Done
         int s = G.kb_r == 5 ? 2 : kb_side(G.kb_r), right = G.kb_c == 11;
         if (s == 0) kb_caret_move(right ? 1 : -1);
-        else if (s == 1) kb_page(right ? -1 : 1);
+        else if (s == 1) kb_page(right ? KP_ACC : KP_SYM);
         else if (right) kb_finish(1);
         else if (G.kb_mode != KP_SYM) G.kb_caps ^= 1;            // Caps is dimmed on the Symbols page (kb_nxe_521.5.png)
         return;
@@ -641,14 +844,22 @@ int guide_input(uint32_t btn, float lx, float ly, double now) {
         if (pd & GB_UP) G.mb_sel = (G.mb_sel + G.mb_n - 1) % G.mb_n;
         if (pd & GB_DOWN) G.mb_sel = (G.mb_sel + 1) % G.mb_n;
         if (newp & A) box_done(G.mb_sel); else if (newp & B) box_done(-1);
+    } else if (G.modal == 3) {   // FW: guide (origin: FW-GUIDE-ACH-OVERLAY) list: up/down, L/R page, A/B back
+        if (pd & GB_UP) { if (ach_sel > 0) ach_sel--; }
+        if (pd & GB_DOWN) { if (ach_sel < ach_n - 1) ach_sel++; }
+        if (newp & GB_L) ach_sel = ach_sel > ach_rows() ? ach_sel - ach_rows() : 0;
+        if (newp & GB_R) ach_sel = ach_sel + ach_rows() < ach_n ? ach_sel + ach_rows() : ach_n - 1;
+        if (ach_sel < ach_top) ach_top = ach_sel;
+        if (ach_sel > ach_top + ach_rows() - 1) ach_top = ach_sel - ach_rows() + 1;
+        if (newp & (A | B)) { G.modal = 0; ach_icons_free(); }
     } else if (G.modal == 2) {
         kb_nav(pd);   // 360 pad: LB/RB cursor, LT/RT pages, L-stick click Caps, X Backspace, Y Space, Start Done, B Back
-        // Vita has no triggers or stick click: L/R = LB/RB cursor; Select held + L/R = LT/RT page (Alphabet/Symbols/Accents);
+        // Vita has no triggers or stick click: L/R = LB/RB cursor; Select+L = LT (Symbols), Select+R = RT (Accents);
         // Select tapped alone = Caps (toggled on release so the page chord does not flip it)
         if (newp & GB_SELECT) G.kb_selused = 0;
         if (btn & GB_SELECT) {
-            if (newp & GB_L) { kb_page(1); G.kb_selused = 1; }
-            if (newp & GB_R) { kb_page(-1); G.kb_selused = 1; }
+            if (newp & GB_L) { kb_page(KP_SYM); G.kb_selused = 1; }
+            if (newp & GB_R) { kb_page(KP_ACC); G.kb_selused = 1; }
         } else {
             if (newp & GB_L) kb_caret_move(-1);
             if (newp & GB_R) kb_caret_move(1);
@@ -1069,15 +1280,17 @@ static void kb_arrow(float x, float cy, int right, uint32_t c) {   // chevron, m
     if (!G.font_tex) { rect(x, cy - 3, s, 6, c); return; }
     Q(G.font_tex, x, cy - s / 2, s, s, right ? u0 : u1, v0, right ? u1 : u0, v1, c, c, c, c, 0);
 }
-static void kb_side_icon(int s, int right, float cx, float cy, uint32_t ic, uint32_t on_ic) {   // 360 controls; Vita legend: L / R / SELECT / START
+static void kb_side_icon(int s, int right, float cx, float cy, uint32_t ic, uint32_t on_ic) {   // L/R and Start follow the legend
     int vita = G.s.legend;
     if (s == 0) {
         const char *t = vita ? (right ? "R" : "L") : right ? "RB" : "LB";
         kb_tag(t, cx + (right ? -6 : 6), cy, 20, 11, ic, on_ic); kb_arrow(right ? cx + 6 : cx - 18, cy, right, ic);
-    } else if (s == 1) { if (!vita) kb_tag(right ? "RT" : "LT", cx, cy, 13, 14, ic, on_ic); }
-    else if (vita) kb_tag(right ? "START" : "SELECT", cx, cy, right ? 34 : 40, 11, ic, on_ic);
-    else if (right) { disc(cx, cy, 7, ic); kb_arrow(cx - 5, cy, 1, on_ic); }   // Start button
-    else { disc(cx, cy + 2, 6.5f, ic); rect(cx - 1.5f, cy - 7, 3, 5, ic); text("L", cx, cy + 5, 8, on_ic, 1, 1); }   // left stick
+    }
+    // pages and Caps are Vita-only combos with no 360 equivalent: both legends name the real buttons (user 12-09)
+    else if (s == 1) kb_tag(right ? "SELECT + R" : "SELECT + L", cx, cy, 62, 11, ic, on_ic);
+    else if (!right) kb_tag("SELECT", cx, cy, 40, 11, ic, on_ic);
+    else if (vita) kb_tag("START", cx, cy, 34, 11, ic, on_ic);
+    else { disc(cx, cy, 7, ic); kb_arrow(cx - 5, cy, 1, on_ic); }   // Start button
 }
 static void draw_keyboard(const GLook *L, float a) {
     float sa = T.a; T.a = a;
@@ -1128,7 +1341,7 @@ static void draw_keyboard(const GLook *L, float a) {
         for (int s = 0; s < 3; s++) {
             float x = right ? K->sxr : K->sxl, y = K->sy[s], h = K->sh[s]; int col = right ? 11 : 0;
             int sel = G.kb_c == col && G.kb_r != 5 && kb_side(G.kb_r) == s, dis = s == 2 && !right && G.kb_mode == KP_SYM;
-            const char *lab = s == 0 ? (metro ? "Cursor" : right ? "Right" : "Left") : s == 1 ? KB_PAGE[(G.kb_mode + (right ? 2 : 1)) % 3] : right ? "Done" : "Caps";
+            const char *lab = s == 0 ? (metro ? "Cursor" : right ? "Right" : "Left") : s == 1 ? KB_PAGE[G.kb_mode == (right ? KP_ACC : KP_SYM) ? KP_ALPHA : right ? KP_ACC : KP_SYM] : right ? "Done" : "Caps";
             kb_btn(x, y, K->sw, h, sel, metro, 1);
             uint32_t tc = sel ? white : dis ? off_t : key_t, icc = sel ? white : dis ? off_t : ic, onc = sel ? (metro ? HX(0x4D8207, 255) : HX(0x64AB0B, 255)) : on_ic;
             if (metro) { kb_side_icon(s, right, x + K->sw / 2, y + 18, icc, onc); text(lab, x + K->sw / 2, y + 47, 15, tc, 1, 0); }
@@ -1156,6 +1369,51 @@ static void draw_keyboard(const GLook *L, float a) {
     uint32_t keep = leg_override; leg_override = white;
     legend(K->lx, K->ly + grow, LB_A, "Select", L); legend(K->lx + 70, K->ly + grow, LB_B, "Back", L);
     leg_override = keep;
+    T.a = sa;
+}
+// FW: guide (origin: FW-GUIDE-ACH-OVERLAY) built-in 360-style list, no art files: green "G" tile = earned, grey = locked.
+// ach_look (shared look override) may replace panel, row size, colours, font scale and tile art; defaults reproduce the built-in look exactly.
+static void draw_ach(const GLook *L, float a) {
+    float sa = T.a; T.a = a;
+    const AchLook *K = &ach_look;
+    const float W = K->pw, H = K->ph, x = K->px, y = K->py, RH = K->row_h, fs = K->fs; const int VIS = K->rows;
+    uint32_t tc = K->has_txt ? HX(K->txt, 255) : L->lay == LAY_BLADE ? L->txt : L->mb_txt, dim = (tc & 0x00FFFFFFu) | (150u << 24);
+    uint32_t acc = K->has_acc ? K->acc : 0x7CC81E, bg0 = K->has_bg0 ? HX(K->bg0, 255) : L->mb_bg0, bg1 = K->has_bg1 ? HX(K->bg1, 255) : L->mb_bg1;
+    float fT = L->mb_tfont * fs, fN = L->mb_font * fs, fS = (L->mb_font - 2) * fs, fD = (L->mb_font - 3) * fs, ts = RH - 16;
+    char b[96]; int earned = 0;
+    for (int i = 0; i < ach_n; i++) earned += ach_it[i].earned;
+    shadow(x, y, W, H, 14, HX(0x000000, 140)); rrect(x, y, W, H, L->r, bg0, bg1);
+    text(ach_awards ? "Awards" : "Achievements", x + 28, y + 18, fT, tc, 0, 0);
+    if (!ach_awards && ach_gs_total) { snprintf(b, sizeof b, "%d/%d G", ach_gs_earned, ach_gs_total); text(b, x + W - 28, y + 18, fT, tc, 2, 0); }
+    snprintf(b, sizeof b, "%d of %d %s", earned, ach_n, ach_awards ? "awards earned" : "achievements unlocked"); text(b, x + 28, y + 50, fS, dim, 0, 0);
+    rect(x + 20, y + 78, W - 40, 2, HX(0xFFFFFF, 90));
+    float ly = y + 86;
+    // FW: clip starts just under the header rule (y+80), not at the first row, so glyph tops of the first title are not cut
+    if (G.d.clip) G.d.clip(G.d.ctx, (int)x, (int)(y + 80), (int)W, (int)(ly + RH * VIS - (y + 80)));
+    for (int i = ach_top; i < ach_n && i < ach_top + VIS; i++) {
+        const AchItem *it = &ach_it[i]; float ry = ly + (i - ach_top) * RH; uint32_t c = it->earned ? tc : dim; int ti = it->earned ? 0 : 1;
+        if (i == ach_sel) rect(x + 14, ry, W - 28, RH - 4, HX(acc, 70));
+        if (it->itex > 0) Q(it->itex, x + 24, ry + 6, ts, ts, 0, 0, 1, 1, ~0u, ~0u, ~0u, ~0u, 0);   // FW: own icon
+        else if (K->has_tile[ti]) { const float *t = K->tile[ti]; Q(K->tex, x + 24, ry + 6, ts, ts, t[0] / K->tw, t[1] / K->th, (t[0] + t[2]) / K->tw, (t[1] + t[3]) / K->th, ~0u, ~0u, ~0u, ~0u, 0); }
+        else {
+            rrect(x + 24, ry + 6, ts, ts, 6, it->earned ? HX(acc, 255) : HX(0x808080, 255), it->earned ? HX(0x3E7A08, 255) : HX(0x505050, 255));
+            text(it->earned ? "G" : "?", x + 24 + ts / 2, ry + 6 + ts * 0.7083f, 24 * fs, HX(0xFFFFFF, 255), 1, 1);
+        }
+        const char *nm = it->earned || !it->secret ? it->name : "Secret achievement";
+        const char *ds = it->earned || !it->secret ? it->desc : "Keep playing to unlock this achievement.";
+        float tw = W - 24 - 90 - 90; char ln[160]; int st[16], lens[16];
+        text(nm, x + 88, ry + RH * 0.125f, fN, c, 0, 0);
+        int n = wrap(ds, tw, fD, st, lens);
+        if (n > 0) { int l = lens[0] > 159 ? 159 : lens[0]; memcpy(ln, ds + st[0], (size_t)l); ln[l] = 0; text(ln, x + 88, ry + RH * 0.5f, fD, dim, 0, 0); }
+        if (!ach_awards && it->score) { snprintf(b, sizeof b, "%d G", it->score); text(b, x + W - 32, ry + RH * 0.3125f, fN, c, 2, 0); }
+    }
+    if (G.d.clip) G.d.clip(G.d.ctx, 0, 0, 0, 0);
+    if (ach_n > VIS) { float th = RH * VIS, bh = th * VIS / ach_n, by = ly + (th - bh) * ach_top / (ach_n - VIS); rect(x + W - 12, ly, 3, th, HX(0xFFFFFF, 50)); rect(x + W - 12, by, 3, bh, HX(0xFFFFFF, 200)); }
+    {   // FW: legend centred in the free band between the last row and the panel bottom (was y+H-34: overlapped the last row's icon)
+        float free_h = y + H - (ly + RH * VIS), ldy = y + H - free_h * 0.5f, lr = L->leg_disc * 0.5f;
+        if (ldy + lr > y + H - 4) ldy = y + H - 4 - lr;
+        legend(x + 28, ldy, LB_B, "Back", L);
+    }
     T.a = sa;
 }
 void guide_draw(double now) {
@@ -1187,7 +1445,7 @@ void guide_draw(double now) {
     if (G.modal) {
         float a = clampf((float)((G.now - G.t_modal) / .15), 0, 1);
         if (!G.modal_only) rect(0, 0, 960, 544, HX(0x000000, (int)(90 * a)));
-        if (G.modal == 1) draw_box(L, a); else draw_keyboard(L, a);
+        if (G.modal == 1) draw_box(L, a); else if (G.modal == 3) draw_ach(L, a); else draw_keyboard(L, a);
     }
     if (G.d.flush) G.d.flush(G.d.ctx);
 }

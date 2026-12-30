@@ -1,6 +1,7 @@
 // MainMenu.cs port. Dropped: trial/purchase/upsell screens (isTrialMode is false in the port), Guide.IsVisible.
 #include "x360/menus/main_menu.h"
 #include "x360/menus/credits.h"
+#include "x360/menus/dev_menu.h"
 #include "x360/menus/help_screen.h"
 #include "x360/menus/load_menu.h"
 #include "x360/menus/options_menu.h"
@@ -28,6 +29,14 @@ public:
 
     void update(float dt) override {
         MenuBase::update(dt);
+        // GAME: hidden dev menu (DEVMENU.md): while open it owns input and drawing; closed = the chord test only
+        if (dev_) {
+            devChordPressed(game, prevDown_);
+            dev_->update(dt);
+            if (dev_->closed()) dev_.reset();
+            return;
+        }
+        if (devChordPressed(game, prevDown_)) { dev_.reset(new DevMenu(game)); return; }
         MenuHooks& h = menuHooks();
         if (splashScreenMusic_ && transitionIn && h.introStart && h.introPlaying && !h.introPlaying(game)) h.introStart(game);
         if ((game.keyBackHit || game.keyEscapeHit || game.keyBHit) && game.isGameRunning())
@@ -77,6 +86,7 @@ public:
     }
 
     void draw(xna::SpriteBatch& sb, int) override {
+        if (dev_) { dev_->draw(sb); return; }
         static const char* items[6] = {"Continue", "New game", "Load", "Help", "Options", "Credits"};
         const float W = (float)game.getScreenWidth(), H = (float)game.getScreenHeight();
         game.begin(sb);
@@ -105,6 +115,8 @@ public:
 
 private:
     bool splashScreenMusic_ = false;
+    std::unique_ptr<DevMenu> dev_;  // GAME: open dev menu, null in normal play
+    bool prevDown_ = false;
     bool pcEntry_ = false;  // L1k: PC pack present and main360 set the switch hook
     // Only on the title menu: a running 360 game is saved by the player through the Save menu (no autosave on the 360),
     // and "End Current Game" brings this menu back without a running game.

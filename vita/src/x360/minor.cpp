@@ -3,6 +3,7 @@
 // draw is kept (scenery setup, particles, camera shake, cave-in boulders, music choice): the K3 goldens check it.
 // Ropes/elevators: rope.cpp (K10). Menus: K9/K11 (menus_slice.cpp stubs remain as a fallback).
 #include "x360/minor.h"
+#include "x360/devtune.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
@@ -292,7 +293,9 @@ bool Minor::LoadContent(std::string* err) {
     lt[6] = nowMs();
     std::vector<uint8_t> xml;
     std::string xerr;
-    bool xmlOk = c.ReadResource("Resources/scenery.xml", &xml) && Scenery::LoadXml(std::string(xml.begin(), xml.end()), &xerr);
+    // Packs converted by the old converter list it as resources/scenery.xml, the framework's xvc as data/scenery.xml.
+    bool xmlRead = c.ReadResource("Resources/scenery.xml", &xml) || c.ReadResource("data/scenery.xml", &xml);
+    bool xmlOk = xmlRead && Scenery::LoadXml(std::string(xml.begin(), xml.end()), &xerr);
     lt[7] = nowMs();
     logf("x360 load_ms content effects=%.0f glyphs_fonts=%.0f world=%.0f items_player=%.0f misc=%.0f sounds=%.0f xml=%.0f "
          "total=%.0f", lt[1] - lt[0], lt[2] - lt[1], lt[3] - lt[2], lt[4] - lt[3], lt[5] - lt[4], lt[6] - lt[5],
@@ -349,6 +352,12 @@ int Minor::loadButtons() {
     }
     buttonsLoaded_ = true;
     return missing;
+}
+
+// GAME: decode the other glyph set ahead, one texture per call (the content manager keeps them), so a switch decodes nothing.
+void Minor::preloadOtherGlyphs() {
+    if (!buttonsLoaded_ || glyphPreload_ >= 16) return;
+    LoadGlyph(content_, (PromptButton)glyphPreload_++, cfg_.glyphStyle == GlyphXbox ? GlyphVita : GlyphXbox);
 }
 
 void Minor::setGlyphStyle(int style) {
@@ -440,7 +449,7 @@ void Minor::place(const xna::Vector2& position) {
 }
 
 void Minor::updateScenery(float deltaTime) {
-    for (size_t i = 0; i < scenery.size(); i++) scenery[i]->update(deltaTime);
+    for (size_t i = 0; i < scenery.size(); i++) scenery[i]->update(deltaTime * g_dev.scen);  // GAME: dev scenery speed
 }
 
 // ---------------- new game / new mine ----------------
@@ -601,19 +610,22 @@ static void edge(bool down, bool& pressed, bool& hit) {
 }
 
 void Minor::readPad(const xna::GamePadState& s) {
+    const bool chord = chordLatch_.update((double)s.LeftTrigger() > 0.1 && (double)s.RightTrigger() > 0.1, s.Back(),
+                                          s.LeftShoulder(), s.RightShoulder());
+    if (chord) keyEscapePressed = keyBackPressed = keyTRPressed = keyTLPressed = false;
     edge(s.DPadUp(), keyUpPressed, keyUpHit);
     edge(s.DPadDown(), keyDownPressed, keyDownHit);
     edge(s.DPadLeft(), keyLeftPressed, keyLeftHit);
     edge(s.DPadRight(), keyRightPressed, keyRightHit);
     edge(s.A(), keyEnterPressed, keyEnterHit);
-    edge(s.Back(), keyEscapePressed, keyEscapeHit);
+    edge(s.Back() && !chord, keyEscapePressed, keyEscapeHit);
     edge(s.Y(), keyInventoryPressed, keyInventoryHit);
     edge(s.Start(), keyStartPressed, keyStartHit);
-    edge(s.RightShoulder(), keyTRPressed, keyTRHit);
-    edge(s.LeftShoulder(), keyTLPressed, keyTLHit);
+    edge(s.RightShoulder() && !chord, keyTRPressed, keyTRHit);
+    edge(s.LeftShoulder() && !chord, keyTLPressed, keyTLHit);
     edge(s.Y(), keyYPressed, keyYHit);
     edge(s.X(), keyXPressed, keyXHit);
-    edge(s.Back(), keyBackPressed, keyBackHit);
+    edge(s.Back() && !chord, keyBackPressed, keyBackHit);
     edge(s.B(), keyBPressed, keyBHit);
 }
 
@@ -936,7 +948,7 @@ void Minor::updateGame(float deltaTime, float deltaMS) {
     p.isOverSavePoint = false;
     for (size_t k = 0; k < scenery.size(); k++) {
         Scenery& s = *scenery[k];
-        s.update(deltaTime);
+        s.update(deltaTime * g_dev.scen);  // GAME: dev scenery speed also in play (R5)
         if (p.AboveGround) {
             if (s.getSceneryType() == ST_Shop) {
                 if (s.getRectangle().Intersects(p.getRectangle())) {
@@ -1650,9 +1662,13 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
     sceneryEnv.totalTimeMS = totalTimeMS;
     float num6 = (float)std::sin((double)totalTimeMS * 0.01) + 1.0f;
     if (p.position.Y < (float)((earthTop + 1) * tileSize) || gameState != GameState::GameLoop) num6 = 0.0f;
-    if (num6 > 0.0f && screenShake > 0.0f) playerEnv.rumbleAmount = screenShake / 15.0f;
-    camera.X += num6 * screenShake * (float)rnd.NextDouble() - num6 * screenShake / 2.0f;
-    camera.Y += num6 * screenShake * (float)rnd.NextDouble() - num6 * screenShake / 2.0f;
+    if (num6 > 0.0f && screenShake > 0.0f) {  // GAME: rumbleScale / shakeScale = Options sliders (1 = original)
+        playerEnv.rumbleAmount = screenShake / 15.0f * rumbleScale;
+        if (playerEnv.rumbleAmount > 1.0f) playerEnv.rumbleAmount = 1.0f;
+    }
+    const float shk = screenShake * shakeScale;
+    camera.X += num6 * shk * (float)rnd.NextDouble() - num6 * shk / 2.0f;
+    camera.Y += num6 * shk * (float)rnd.NextDouble() - num6 * shk / 2.0f;
     if (borderVisibleFix) {
         if (camera.X < 24.0f) camera.X = 24.0f;
         if (camera.X + cameraSize.X > (float)((worldWidth - 1) * tileSize - 8))
@@ -1665,7 +1681,8 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
     // GAME: S2 helpOnce: the first of the Help screen's two drawGame calls only advances camera/time/rnd (same sequence as
     // the original), the second draws; two full world passes a frame made help page 2 cost 21 ms.
     if (updateOnly) return;
-    std::vector<float> lanterns(40, 0.0f);  // lanternPositions + lanternDistances packed (x, y, dist, 0)
+    static std::vector<float> lanterns;  // R9: reused, no per-frame allocation
+    lanterns.assign(40, 0.0f);  // lanternPositions + lanternDistances packed (x, y, dist, 0)
     for (int i = 0; i < 10; i++) {
         xna::Vector2 a = lanternsPos[i] - camera;
         a = a / cameraSize;
@@ -1683,6 +1700,7 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
                   (float)getScreenHeight();
     if (p.position.Y < (float)((earthTop + 1) * tileSize)) value = 0.0f;
     if (p.getLanternOilPercent() <= 0.0f) value = 0.0f;
+    value *= g_dev.light;  // GAME: dev light radius scale (1 = original)
     // K24: the sky rect drawn below (same expressions); dirt wholly under it is never seen (skyCull, minor.h).
     xna::Rectangle skyRect;
     const xna::Rectangle* skyCover = nullptr;
@@ -1800,10 +1818,10 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
         }
         if (timing) t1 = nowMs();
         begin(sb);
-        drawWorld(w, sb, camera, cameraSize, DL_Dirt, nullptr, 1, skyCover);
+        if (!(cfg_.costSkip & 1)) drawWorld(w, sb, camera, cameraSize, DL_Dirt, nullptr, 1, skyCover);
         sb.End();
         if (timing) t2 = nowMs();
-        if (lit) {
+        if (lit && !(cfg_.costSkip & 2)) {
             // Source = the same pixels of the target (rows mirrored when it is stored bottom-up). Mask path: the
             // target's alpha already is the light, so plain alpha blending gives the shader's (lit.rgb, light) blend.
             drawLightComposite(sb, rt, H, flipV, exactLight ? route : -1, lp, value, &lanterns[0], aspect, W, H,
@@ -1827,7 +1845,7 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
     if (val5.Y + val5.Height >= 0) {
         val5.X = (int)(0.0f - camera.X);
         val5.Width = worldWidth * tileSize;
-        sb.Draw(skyTexture, val5, xna::Color::White());
+        if (!(cfg_.costSkip & 4)) sb.Draw(skyTexture, val5, xna::Color::White());
     }
     // GAME: K27 reveal circle near the tent / shop (render only). Strength = alpha of the effect (the size is fixed).
     sceneryEnv.treeFade = TreeFade();
@@ -1875,28 +1893,29 @@ void Minor::drawGame(int elapsedMs, bool clearBackBuffer, bool updateOnly) {
     }
     // K27: background scenery in list order, the tent and the shop last, so a background (gray) tree is never drawn
     // over a building whatever order a save left the list in (newGame's order already ends with them: same frame).
-    for (size_t j = 0; j < scenery.size(); j++) {
+    const bool skipScenery = (cfg_.costSkip & 8) != 0, skipObjects = (cfg_.costSkip & 32) != 0;  // GAME: cost test only
+    for (size_t j = 0; !skipScenery && j < scenery.size(); j++) {
         const SceneryType t = scenery[j]->getSceneryType();
         if (!scenery[j]->isInFront() && (!treeFade || (t != ST_Shop && t != ST_SavePoint)))
             scenery[j]->draw(sb, camera, cameraSize);
     }
     if (treeFade)
-        for (size_t j = 0; j < scenery.size(); j++) {
+        for (size_t j = 0; !skipScenery && j < scenery.size(); j++) {
             const SceneryType t = scenery[j]->getSceneryType();
             if (!scenery[j]->isInFront() && (t == ST_Shop || t == ST_SavePoint)) scenery[j]->draw(sb, camera, cameraSize);
         }
-    drawWorld(w, sb, camera, cameraSize, DL_Empty);
-    drawWorld(w, sb, camera, cameraSize, DL_Objects);
-    for (size_t k = 0; k < ropes.size(); k++) {
+    if (!(cfg_.costSkip & 16)) drawWorld(w, sb, camera, cameraSize, DL_Empty);  // ends and restarts the batch itself
+    if (!skipObjects) drawWorld(w, sb, camera, cameraSize, DL_Objects);
+    for (size_t k = 0; !skipObjects && k < ropes.size(); k++) {
         xna::Rectangle val6((int)(camera.X - cameraSize.X), (int)(camera.Y - cameraSize.Y), (int)(cameraSize.X * 3.0f),
                             (int)(cameraSize.Y * 3.0f));
         if (ropes[k]->getRectangle().Intersects(val6)) ropes[k]->draw(sb, camera, cameraSize);
     }
-    p.draw(sb, camera, cameraSize);
-    if (!treeFade) partSys.draw(sb, camera, cameraSize);
-    for (size_t m = 0; m < scenery.size(); m++)
+    if (!skipObjects) p.draw(sb, camera, cameraSize);
+    if (!treeFade && !skipObjects) partSys.draw(sb, camera, cameraSize);
+    for (size_t m = 0; !skipScenery && m < scenery.size(); m++)
         if (scenery[m]->isInFront()) scenery[m]->draw(sb, camera, cameraSize);
-    if (treeFade) partSys.draw(sb, camera, cameraSize);  // user 12-13: text ("Game Saved") draws in front of the trees
+    if (treeFade && !skipObjects) partSys.draw(sb, camera, cameraSize);  // user 12-13: text ("Game Saved") draws in front of the trees
     sceneryEnv.treeFade.on = false;  // other draws of the scenery (menus) never fade
     if (borderVisibleFix) {
         xna::Rectangle val7;
@@ -2318,7 +2337,7 @@ bool Minor::applySave(const std::string& fileName, const std::string& path, cons
     const float camX = (float)r.ReadDouble(), camY = (float)r.ReadDouble();
     const float camW = (float)r.ReadDouble(), camH = (float)r.ReadDouble();
     std::unique_ptr<Player> np(new Player(playerTex_));
-    np->loadData(r);
+    if (!np->loadData(r)) { logf("x360: loadGame %s: bad player block", path.c_str()); return false; }  // R3
     int num2 = r.ReadInt32();
     if (r.fail() || num2 < 0 || (size_t)num2 * kRopeBytes > r.remaining()) { logf("x360: loadGame: bad rope count"); return false; }
     std::vector<std::unique_ptr<Rope> > newRopes;
@@ -2339,6 +2358,11 @@ bool Minor::applySave(const std::string& fileName, const std::string& path, cons
     const size_t flagBytes = num >= 8 ? 21 : num == 7 ? 20 : num == 6 ? 19 : num == 5 ? 18 : num == 4 ? 14 :
                              num == 3 ? 13 : num == 2 ? 10 : 0;
     if (r.fail() || r.remaining() < flagBytes) { logf("x360: loadGame %s: file too short", path.c_str()); return false; }
+    // R2: the trailer sizes feed the globals every tile lookup uses: they must match the loaded map
+    if (width != nw->width() || height != nw->height() || top < 0 || top >= height) {
+        logf("x360: loadGame %s: size trailer mismatch", path.c_str());
+        return false;
+    }
 
     startGameInProgress = 3;
     firstCameraPan = false;
@@ -2403,58 +2427,77 @@ bool Minor::applySave(const std::string& fileName, const std::string& path, cons
     return true;
 }
 
+// GAME: R11/R25: everything is read into temporaries (as in applySave); the live game changes only after the file parsed
 bool Minor::loadTrialGame(const std::string& filenameFull) {
+    std::vector<uint8_t> data;
+    if (!xna::ReadWholeFile(filenameFull.c_str(), data)) return false;
+    xna::BinaryReader r(data);
+    int num = r.ReadInt32();
+    std::unique_ptr<World> nw(new World());
+    if (!nw->loadData(r)) { logf("x360: loadTrialGame %s: bad world block", filenameFull.c_str()); return false; }
+    nw->particles = &partSys;
+    xna::Vector2 newCamSize;
+    r.ReadDouble();  // the trial map's camera is replaced by one centred on the start position below
+    r.ReadDouble();
+    newCamSize.X = (float)r.ReadDouble();
+    newCamSize.Y = (float)r.ReadDouble();
+    std::unique_ptr<Player> np(new Player(playerTex_));
+    // sic: uses the globals as the caller (newGame) left them, before the trailer below replaces them
+    np->position.X = (float)((int)((float)(worldWidth / 2) - 5.0f * kGameScale) * tileSize);
+    np->position.Y = (float)(earthTop * tileSize) + 8.0f * kGameScale;
+    np->addItem(Items::LanternSmall);
+    np->addItem(Items::OilRefill);
+    np->addItem(Items::PickAxeSmall);
+    np->setCurrentDigItem(np->getItem(Items::PickAxeSmall));
+    const xna::Vector2 newCam = np->position - newCamSize / 2.0f;
+    {
+        Player saved(playerTex_);  // the trial map's own player block is read and dropped
+        if (!saved.loadData(r)) { logf("x360: loadTrialGame: bad player block"); return false; }
+    }
+    int num2 = r.ReadInt32();
+    if (r.fail() || num2 < 0 || (size_t)num2 * kRopeBytes > r.remaining()) return false;
+    std::vector<std::unique_ptr<Rope> > newRopes;
+    for (int i = 0; i < num2; i++) {
+        newRopes.push_back(std::unique_ptr<Rope>(new Rope(0, 0, 0, nw.get())));
+        newRopes.back()->loadData(r);
+    }
+    int num3 = r.ReadInt32();
+    if (r.fail() || num3 < 0 || num3 > 100000) return false;
+    std::vector<std::unique_ptr<Scenery> > newScenery;
+    for (int j = 0; j < num3 && !r.fail(); j++) newScenery.push_back(std::unique_ptr<Scenery>(new Scenery(r)));
+    r.ReadInt32();
+    const bool running = r.ReadBoolean();
+    const int32_t width = r.ReadInt32(), height = r.ReadInt32(), top = r.ReadInt32();
+    const float shake = (float)r.ReadDouble();
+    const int32_t timeMS = r.ReadInt32();
+    const size_t flagBytes = num >= 8 ? 21 : num == 7 ? 20 : num == 6 ? 19 : num == 5 ? 18 : num == 4 ? 14 :
+                             num == 3 ? 13 : num == 2 ? 10 : 0;
+    if (r.fail() || r.remaining() < flagBytes) { logf("x360: loadTrialGame: file too short"); return false; }
+    if (width != nw->width() || height != nw->height() || top < 0 || top >= height) {
+        logf("x360: loadTrialGame: size trailer mismatch");
+        return false;
+    }
+
     firstCameraPan = false;
     stopMusic(introMusicInstance_);
     stopMusic(aboveMusicInstance_);
     stopMusic(belowMusicInstance_);
-    std::vector<uint8_t> data;
-    if (!xna::ReadWholeFile(filenameFull.c_str(), data)) return false;
     gameName = filenameFull;
-    xna::BinaryReader r(data);
-    int num = r.ReadInt32();
-    std::unique_ptr<World> nw(new World());
-    if (!nw->loadData(r)) return false;
     world = std::move(nw);
-    world->particles = &partSys;
-    camera.X = (float)r.ReadDouble();
-    camera.Y = (float)r.ReadDouble();
-    cameraSize.X = (float)r.ReadDouble();
-    cameraSize.Y = (float)r.ReadDouble();
-    player.reset(new Player(playerTex_));
-    player->position.X = (float)((int)((float)(worldWidth / 2) - 5.0f * kGameScale) * tileSize);
-    player->position.Y = (float)(earthTop * tileSize) + 8.0f * kGameScale;
-    player->addItem(Items::LanternSmall);
-    player->addItem(Items::OilRefill);
-    player->addItem(Items::PickAxeSmall);
-    player->setCurrentDigItem(player->getItem(Items::PickAxeSmall));
-    camera = player->position - cameraSize / 2.0f;
-    {
-        Player saved(playerTex_);  // the trial map's own player block is read and dropped
-        saved.loadData(r);
-    }
-    int num2 = r.ReadInt32();
-    if (r.fail() || num2 < 0 || (size_t)num2 * kRopeBytes > r.remaining()) return false;
-    ropes.clear();
-    for (int i = 0; i < num2; i++) {
-        ropes.push_back(std::unique_ptr<Rope>(new Rope(0, 0, 0, world.get())));
-        ropes.back()->loadData(r);
-    }
-    int num3 = r.ReadInt32();
-    if (r.fail() || num3 < 0 || num3 > 100000) return false;
-    scenery.clear();
+    camera = newCam;
+    cameraSize = newCamSize;
+    player = std::move(np);
+    ropes.swap(newRopes);
+    scenery.swap(newScenery);
     lastHostScenery_ = nullptr;
-    for (int j = 0; j < num3; j++) scenery.push_back(std::unique_ptr<Scenery>(new Scenery(r)));
     partSys.clear();
-    r.ReadInt32();
-    gameRunning = r.ReadBoolean();
-    worldWidth = r.ReadInt32();
-    worldHeight = r.ReadInt32();
-    earthTop = r.ReadInt32();
-    screenShake = (float)r.ReadDouble();
-    totalTimeMS = r.ReadInt32();
+    gameRunning = running;
+    worldWidth = width;
+    worldHeight = height;
+    earthTop = top;
+    screenShake = shake;
+    totalTimeMS = timeMS;
     readFlags(r, num, true);
-    if (r.fail()) return false;
     resetFlags();  // the tutorial flags start fresh on the trial map...
     setGameState(GameState::TutorialScreen);
     logf("x360: loadTrialGame %s v%d", filenameFull.c_str(), num);

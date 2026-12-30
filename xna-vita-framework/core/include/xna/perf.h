@@ -59,4 +59,14 @@ const char* PerfStatusName(PerfStatus s);  // "60-OK" "40-justified" "30-minimum
 //   resolution (or scaling), threading, shader, memory (or bandwidth). *why gets a one-line reason (may be null).
 PerfStatus PerfVerdict(const PerfStats& worstScene, const std::vector<std::string>& triedLevers, std::string* why);
 
+// FW: FW-FTSUM-VERDICT09: first-release line (user 12-21, _rules/FPS_FOCUS.md), separate from the bands above. Feed GAMEPLAY
+// stats only (loads, menus, fades excluded). The transpiled engine has its own copy of these numbers (vita_gfx_util.h Line09).
+struct ReleaseLine09 {
+    static constexpr double kP99Ms = 17.5, kWorstMs = 33.4;
+    static constexpr uint64_t kMaxHitches = 0;   // hitch: a gameplay frame over 33.4 ms; here over33_3 (stricter by 0.1 ms)
+};
+// true = PASS. *why (may be null): "PASS", "FAIL(no-frames)" or "FAIL(" + failed parts in order "p99 worst hitch" + ")".
+// p99Ms is the ring window's; worstMs and over33_3 are all-time.
+bool ReleaseVerdict09(const PerfStats& gameplay, std::string* why);
+
 }  // namespace xna

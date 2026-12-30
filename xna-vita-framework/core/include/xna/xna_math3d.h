@@ -2,6 +2,8 @@
 // float operation order kept as in XNA (cos/sin/tan/sqrt through double like the C# Math class). Re-implemented natively.
 #pragma once
 #include <xna/xna_math.h>
+#include <xna/strict.h>
+#include "../../../shared/xna_kernels/xk_matrix.h"   // relative: games add core/include by hand
 
 namespace xna {
 
@@ -184,7 +186,9 @@ struct Matrix {
     }
     // Adjugate / determinant. A singular matrix (det == 0) yields infinities as XNA does; the result is NOT bit-identical to
     // XNA's hand-unrolled Invert (different term grouping), only equal to a few ulp.
+    // strict_xna (xna/strict.h): XNA's own form, shared/xna_kernels/xk_matrix.h. Default stays the adjugate below.
     static Matrix Invert(const Matrix& a) {
+        if (strict_xna) { Matrix x; xk::mat_invert_xna(a.m, x.m); return x; }
         float d = a.Determinant();
         float f = 1.0f / d;
         Matrix r;

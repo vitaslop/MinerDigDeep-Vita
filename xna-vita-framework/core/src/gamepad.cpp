@@ -6,6 +6,7 @@
 namespace xna {
 
 uint32_t GamePad::MapFlags = 0;
+float GamePad::DeadZone = 0.2395f;  // 7849 / 32767
 InputScript* GamePad::Script = nullptr;
 uint64_t GamePad::ScriptStartMicros = 0;
 
@@ -29,7 +30,9 @@ GamePadState GamePad::GetRawState(PlayerIndex i) {
     if (Script && i == PlayerIndex::One) {
         uint64_t now = GetBackend()->NowMicros();
         if (ScriptStartMicros == 0) ScriptStartMicros = now ? now : 1;
-        Script->Apply((double)(now - ScriptStartMicros) / 1e6, &g.s);
+        const double t = Script->Clock((double)(now - ScriptStartMicros) / 1e6);   // FW: FW-CORE-SCRIPT-CMDS (WAIT_PLAY)
+        if (!Script->Waiting()) Script->Apply(t, &g.s);
+        Script->Fire(t, GetBackend());   // FW: FW-CORE-SCRIPT-CMDS
     }
     g.Triggers.Left = g.s.LT;
     g.Triggers.Right = g.s.RT;
@@ -42,7 +45,7 @@ static float axis(int raw) {
     float v = ((float)raw - 128.0f) / 127.0f;
     if (v > 1.0f) v = 1.0f;
     if (v < -1.0f) v = -1.0f;
-    const float dz = 0.2395f;  // 7849 / 32767
+    const float dz = GamePad::DeadZone;
     float a = std::fabs(v);
     if (a < dz) return 0.0f;
     a = (a - dz) / (1.0f - dz);

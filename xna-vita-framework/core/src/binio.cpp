@@ -1,5 +1,6 @@
 // FW: core. Origin: miner-dig-deep-vita/vita/src/x360/xna/binio.cpp (copied; includes rewritten to <xna/...>).
 #include <xna/binio.h>
+#include <xna/loadtimer.h>  // FW: perf
 #include <cstdio>
 #include <cstring>
 
@@ -72,6 +73,7 @@ bool BinaryReader::ReadBytes(void* out, size_t n) {
 }
 
 bool ReadWholeFile(const char* path, std::vector<uint8_t>& out) {
+    LoadStep step(xk::LoadTimer::kRead);  // FW: perf
     FILE* f = fopen(path, "rb");
     if (f) setvbuf(f, nullptr, _IONBF, 0);
     if (!f) return false;
@@ -83,6 +85,7 @@ bool ReadWholeFile(const char* path, std::vector<uint8_t>& out) {
             out.resize(fread(out.data(), 1, (size_t)sz, f));
             const bool whole = out.size() == (size_t)sz;  // a short read is a failed read, not a short file
             fclose(f);
+            load::Files(1, out.size());
             if (!whole) out.clear();
             return whole;
         }
@@ -93,6 +96,7 @@ bool ReadWholeFile(const char* path, std::vector<uint8_t>& out) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.insert(out.end(), buf, buf + n);
     const bool whole = !ferror(f);
     fclose(f);
+    load::Files(1, out.size());
     if (!whole) out.clear();
     return whole;
 }

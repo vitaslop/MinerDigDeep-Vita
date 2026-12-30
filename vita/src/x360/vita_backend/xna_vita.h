@@ -23,6 +23,8 @@ void SetVitaGlTiming(bool on);
 // perf4 (both default off): GL state shadowing in DrawBatch (switch_360_glcache) and a static quad index buffer (switch_360_ibo).
 void SetVitaGlCache(bool on);
 void SetVitaIbo(bool on);
+// Alpha batches of fully opaque textures with full vertex alpha are drawn unblended (default on; switch_360_noopaque).
+void SetVitaOpaque(bool on);
 // Call after any GL use outside the backend (boot screen, red-screen clear, screenshot) so the shadow is re-sent.
 void VitaInvalidateGlCache();
 }

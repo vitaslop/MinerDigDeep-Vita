@@ -30,9 +30,10 @@ struct TreeFade {
 namespace treefade {
 // Radius (logic px, fixed; user playtest). User 12-13: the inner half of the radius is completely clear (player and their
 // surroundings fully visible); the smoothstep fade only blends the transparency away between r/2 and r.
-const float kRadius = 98.0f;
-const float kEdge = kRadius * 0.5f; // inner half (r/2) fully clear, smoothstep fade from r/2 out to r (user 12-13)
-const float kMaxClear = 1.0f;     // fully clear at the centre: the player and what is around them are seen as if there were no tree
+extern float kRadius;  // runtime: 98 * the Options slider (scenery.cpp)
+extern float kEdge;    // inner half (r/2) fully clear, smoothstep fade from r/2 out to r (user 12-13)
+void setRadiusScale(float s);  // sets kRadius = 98 * s, kEdge = kRadius / 2
+const float kMaxClear = 1.0f;    // fully clear at the centre: the player and what is around them are seen as if there were no tree
 const float kTrigger = 240.0f;     // the player within this distance of the tent / shop drawing ...
 const float kTriggerBand = 240.0f; // ... fading the reveal in over this band (alpha only)
 const float kClipMargin = 32.0f;   // building circle: half the drawing's diagonal plus this ...

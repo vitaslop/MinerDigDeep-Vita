@@ -8,16 +8,27 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include "vita_profile.h"   // framework: modules/tmf-transpiler/engine/vita
+#include "xcollection.h"    // framework: modules/collection (detection, log folder, return to the menu)
 #endif
 
 namespace mdd_xgc {
 
 #define MDD_DATA_ROOT "ux0:data/MinerDigDeepVita"   // GAME: standalone data folder (content, first profile's saves)
 
+#ifdef __vita__
+inline const xcoll::Options& coll_options() {
+    static const xcoll::Options o = [] { xcoll::Options q; q.gameId = "mdd"; q.returnDelayUs = 5u * 1000 * 1000; return q; }();
+    return o;
+}
+inline xcoll::State& coll_state() {
+    static xcoll::State st = [] { xcoll::State s; xcoll::Detect(coll_options(), xcoll::DefaultOps(), MDD_DATA_ROOT, &s); return s; }();
+    return st;
+}
+#endif
+
 inline bool in_collection() {
 #ifdef __vita__
-    static const bool in = [] { SceIoStat st; return sceIoGetstat("app0:mdd.self", &st) >= 0; }();
-    return in;
+    return coll_state().inside;
 #else
     return false;
 #endif
@@ -32,6 +43,9 @@ inline const std::string& save_dir() {
         if (in_collection()) {
             const xna::vita::ProfileSave r = xna::vita::profile_save_lookup("ux0:data/xcc", "mdd", p);
             printf("[profile] lookup=%d dir=%s\n", (int)r, p.c_str());
+            // vita.log is opened "w" later, so keep the proof line in its own file next to it.
+            sceIoMkdir("ux0:data/xcc", 0777); sceIoMkdir("ux0:data/xcc/mdd", 0777);
+            if (FILE* pf = fopen("ux0:data/xcc/mdd/profile_lookup.txt", "w")) { fprintf(pf, "[profile] lookup=%d dir=%s\n", (int)r, p.c_str()); fclose(pf); }
             // Error: never fall back to the default save folder; use a throwaway folder so no real save is touched.
             if (r == xna::vita::ProfileSave::Error) { sceIoMkdir("ux0:data/xcc", 0777); sceIoMkdir("ux0:data/xcc/mdd", 0777); sceIoMkdir("ux0:data/xcc/mdd/profile_error", 0777); return std::string("ux0:data/xcc/mdd/profile_error/"); }
         }
@@ -50,13 +64,10 @@ inline const std::string& save_dir() {
 inline const std::string& log_dir() {
     static const std::string dir = [] {
 #ifdef __vita__
-        if (in_collection()) {
-            sceIoMkdir("ux0:data/xcc", 0777);
-            sceIoMkdir("ux0:data/xcc/mdd", 0777);
-            return std::string("ux0:data/xcc/mdd/");
-        }
-#endif
+        return coll_state().dataDir + "/";
+#else
         return std::string(MDD_DATA_ROOT "/");
+#endif
     }();
     return dir;
 }
@@ -73,7 +84,8 @@ inline bool& turn_off() { static bool off; return off; }
 // Call right before the final exit: inside the collection it goes back to the menu and does not return.
 inline void return_to_menu() {
 #ifdef __vita__
-    if (!turn_off() && in_collection() && sceAppMgrLoadExec("app0:eboot.bin", NULL, NULL) >= 0) sceKernelDelayThread(5 * 1000 * 1000);
+    coll_state().noReturn = turn_off();
+    xcoll::ReturnToMenu(coll_options(), coll_state(), xcoll::DefaultOps());
 #endif
 }
 

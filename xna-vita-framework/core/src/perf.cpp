@@ -134,4 +134,15 @@ PerfStatus PerfVerdict(const PerfStats& s, const std::vector<std::string>& lv, s
     return PerfStatus::Minimum30;
 }
 
+// FW: FW-FTSUM-VERDICT09 (see perf.h)
+bool ReleaseVerdict09(const PerfStats& s, std::string* why) {
+    if (s.window == 0) { if (why) *why = "FAIL(no-frames)"; return false; }
+    std::string f;
+    if (s.p99Ms > ReleaseLine09::kP99Ms) f += "p99";
+    if (s.worstMs > ReleaseLine09::kWorstMs) f += f.empty() ? "worst" : " worst";
+    if (s.over33_3 > ReleaseLine09::kMaxHitches) f += f.empty() ? "hitch" : " hitch";
+    if (why) *why = f.empty() ? std::string("PASS") : "FAIL(" + f + ")";
+    return f.empty();
+}
+
 }  // namespace xna

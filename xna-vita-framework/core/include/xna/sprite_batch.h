@@ -12,6 +12,7 @@
 namespace xna {
 
 class SpriteFont;
+struct SpriteLightSet;  // <xna/lit_sprite.h>
 
 enum class SpriteSortMode { Deferred, Immediate, Texture, BackToFront, FrontToBack };
 enum SpriteEffects { SpriteEffects_None = 0, SpriteEffects_FlipHorizontally = 1, SpriteEffects_FlipVertically = 2 };
@@ -24,6 +25,9 @@ public:
     void Begin(SpriteSortMode sort = SpriteSortMode::Deferred, BlendMode blend = BlendMode::Alpha,
                const Matrix* transform = nullptr, Effect* effect = nullptr);
     void End();
+    // FW: FW-LIT-SPRITE-SHADER. After Begin: this batch's sprites are cut into cells lit by `set` (borrowed until End); use it with
+    // Effect::Builtin("lit_sprite"). Begin resets it to null = plain sprites.
+    void SetLights(const SpriteLightSet* set) { lights_ = set; }
 
     void Draw(const Texture2D* tex, Vector2 pos, Color c);
     void Draw(const Texture2D* tex, Vector2 pos, const Rectangle* src, Color c, float rot, Vector2 origin, float scale,
@@ -63,6 +67,7 @@ private:
     void flush();
 
     bool begun_ = false;
+    bool nestedLogged_ = false;  // FW: FW-PASS-N17: a nested Begin was logged once for this batch object
     SpriteSortMode sort_ = SpriteSortMode::Deferred;
     BlendMode blend_ = BlendMode::Alpha;
     Matrix matrix_;
@@ -71,6 +76,8 @@ private:
     uint32_t seq_ = 0;
     std::vector<Item> items_;
     std::vector<Vertex> run_;
+    const SpriteLightSet* lights_ = nullptr;
+    std::vector<Vertex> lit_;
     std::vector<uint32_t> idx_;   // FW: flush sorts these indices, not the 96-byte Items
 };
 

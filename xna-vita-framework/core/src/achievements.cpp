@@ -2,7 +2,6 @@
 #include <xna/achievements.h>
 #include <xna/achievements_port.h>
 #include <algorithm>
-#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -17,6 +16,7 @@
 #include <xna/backend.h>
 #endif
 #include <xna/json_mini.h>
+#include "wake.h"
 
 namespace xna {
 
@@ -95,7 +95,7 @@ struct Snapshot { std::string dir, achPath, ach, sumPath, sum, progPath, prog; }
 
 struct Writer {
     std::mutex m;
-    std::condition_variable cv, idle;
+    detail::WakePoint cv, idle;
     std::thread th;
     Snapshot next;  // only the newest state matters
     bool have = false, busy = false, quit = false;
@@ -136,8 +136,8 @@ struct Writer {
             next = std::move(s);
             have = true;
             if (!th.joinable()) th = std::thread([this] { Run(); });
+            cv.notify_all();
         }
-        cv.notify_all();
     }
     void Wait() {
         std::unique_lock<std::mutex> lk(m);
@@ -147,8 +147,8 @@ struct Writer {
         {
             std::lock_guard<std::mutex> lk(m);
             quit = true;
+            cv.notify_all();
         }
-        cv.notify_all();
         if (th.joinable()) th.join();
     }
 };
@@ -563,3 +563,8 @@ SignedInGamer* Gamer::SignedInGamers(PlayerIndex i) {
 }
 
 }  // namespace xna
+
+// FW: GUIDE-ACH-JUMP. Key of the achievement the pop-up is announcing (NULL = none): the Guide chord opens that entry.
+static char g_popupKey[48];
+extern "C" void xna_ach_popup_key_set(const char* key) { std::snprintf(g_popupKey, sizeof g_popupKey, "%s", key ? key : ""); }
+extern "C" const char* xna_ach_popup_key(void) { return g_popupKey[0] ? g_popupKey : nullptr; }

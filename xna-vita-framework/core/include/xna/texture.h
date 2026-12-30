@@ -31,13 +31,31 @@ public:
     // K23: every texel has alpha 255 (known from the pixels at creation; no pixels = headlessOpaque, a host-test knob).
     bool Opaque() const { return opaque_; }
     static bool headlessOpaque;
+    // FW: tex-upload-budget. Chunked upload spread over frames. Budget 0 (default) = off = old behaviour: CreateDeferred uploads at once.
+    static void SetUploadBudgetMs(float ms);  // FW: tex-upload-budget
+    static float UploadBudgetMs();  // FW: tex-upload-budget
+    static void SetUploadBandKB(int kb);  // FW: tex-upload-budget. Max KB per band (0 = off, rows only); wide atlases use fewer rows.
+    static int UploadBandKB();  // FW: tex-upload-budget
+    // FW: tex-upload-budget. Uploads queued row bands within the budget (at least one band per call); budget 0 finishes everything queued.
+    static void PumpUploads();  // FW: tex-upload-budget
+    static int PendingUploadCount();  // FW: tex-upload-budget
+    // FW: tex-upload-budget. Budget 0: same as Texture2D(w,h,rgba,opaque). Budget > 0: UninitTag texture, pixels copied and
+    // uploaded by PumpUploads; texels not yet uploaded are undefined. Caller deletes it like any Texture2D.
+    static Texture2D* CreateDeferred(int w, int h, const uint8_t* rgba, bool opaque);  // FW: tex-upload-budget
+    // FW: TEX-BUDGET-DXT. DXT form of CreateDeferred, one mip level per step. Budget 0, a backend without BeginCompressedTexture or short data:
+    // same as the DXT constructor (check Handle() != 0).
+    static Texture2D* CreateDeferredCompressed(int w, int h, int fmt, const uint8_t* data, size_t bytes, int mips);
+    bool UploadPending() const { return def_ != nullptr; }  // FW: tex-upload-budget
 protected:
+    struct Deferred;  // FW: tex-upload-budget
+    Deferred* def_ = nullptr;  // FW: tex-upload-budget
     Texture2D() {}
     bool opaque_ = false;
     int w_ = 0, h_ = 0;
     uint32_t handle_ = 0, id_ = 0;
     bool owns_ = true;
     void assignId();
+    void uploadLevel();  // FW: TEX-BUDGET-DXT: next queued mip level; frees def_ after the last one
 };
 
 class RenderTarget2D : public Texture2D {
@@ -46,6 +64,7 @@ public:
     RenderTarget2D(int w, int h, DepthFormat depth = DepthFormat::None);
     ~RenderTarget2D() override;
     uint32_t TargetHandle() const { return target_; }
+    bool IsValid() const { return target_ != 0; }  // FW: N12. false = the backend failed to make the target (draws would go to the back buffer)
     // XNA DepthStencilFormat: what the target really has (None if the backend could not attach one).
     DepthFormat DepthStencilFormat() const { return depth_; }
 private:

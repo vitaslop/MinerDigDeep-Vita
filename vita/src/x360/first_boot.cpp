@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
-#include "x360/conv/pack_native.h"
+#include "x360/conv/xvc_convert.h"
 
 namespace x360 {
 
@@ -77,13 +77,13 @@ bool RunFirstBoot(const std::string& package, const std::string& nativeDir, cons
     if (hooks.memUsed) r.startBytes = r.peakBytes = hooks.memUsed();
     if (hooks.progress) hooks.progress(FB_StageRead, 0, 0, "Reading the package", hooks.user);
 
-    x360conv::ConvOptions o;
-    o.png_level = 6;  // same pixels as 9 (lossless), ~3x faster on the device
+    // FW: the framework converter (xvc) through the glue; it reports a cancel or a full disk as a failure with the text in err.
+    x360conv::XvcConvOptions o;
     o.progress = onConvProgress;
     o.user = &c;
-    x360conv::ConvStats st;
+    x360conv::XvcConvStats st;
     std::string err;
-    bool ok = x360conv::ConvertPackage(package, nativeDir, o, &st, &err);
+    bool ok = x360conv::ConvertPackageXvc(package, nativeDir, o, &st, &err);
     sample(c);
     if (hooks.progress) hooks.progress(FB_StageCheck, 0, 0, "Checking", hooks.user);
     r.textures = st.textures; r.fonts = st.fonts; r.sounds = st.sounds; r.data = st.data;

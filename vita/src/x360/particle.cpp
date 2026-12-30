@@ -1,6 +1,7 @@
 // Hand port of D360 Particle.cs / ParticleSystem.cs.
 #include <utility>
 #include "x360/particle.h"
+#include "x360/devtune.h"
 
 namespace x360 {
 
@@ -39,12 +40,12 @@ Particle::Particle(xna::Vector2 pos, xna::Vector2 minVel, xna::Vector2 maxVel, x
 
 void Particle::update(float deltaTime, World* world) {
     float num = 1000.0f * deltaTime;
-    lifeTime_ -= (int)num;
+    lifeTime_ -= (int)(g_dev.plife == 1.0f ? num : num / g_dev.plife);  // GAME: dev particle lifetime scale
     if (lifeTime_ <= 0) {
         deleteMe_ = true;
         return;
     }
-    velocity.Y += gravity_.Y * deltaTime;
+    velocity.Y += gravity_.Y * g_dev.pgrav * deltaTime;  // GAME: dev particle gravity scale
     position.X += velocity.X * deltaTime;
     position.Y += velocity.Y * deltaTime;
     if (hitReaction_ == PR_NONE) {
@@ -103,8 +104,13 @@ void ParticleSystem::draw(xna::SpriteBatch& sb, xna::Vector2 camera, xna::Vector
 }
 
 void ParticleSystem::addDigParticle(const DigParticle& p) {
-    addParticle(Particle(p.position, p.minVelocity, p.maxVelocity, p.gravity, p.minLifeTime, p.maxLifeTime,
-                         (PARTICLE_REACTION)p.hitReaction, dirtParticleTexture, p.colour, p.bounceEnergy));
+    static float acc = 0.0f;  // GAME: dev particle-count scale (1.0 = exactly one per request)
+    acc += g_dev.pcount;
+    while (acc >= 1.0f) {
+        acc -= 1.0f;
+        addParticle(Particle(p.position, p.minVelocity, p.maxVelocity, p.gravity, p.minLifeTime, p.maxLifeTime,
+                             (PARTICLE_REACTION)p.hitReaction, dirtParticleTexture, p.colour, p.bounceEnergy));
+    }
 }
 
 }  // namespace x360

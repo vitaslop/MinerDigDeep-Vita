@@ -37,7 +37,7 @@ void VitaButtonPixels(FaceButton b, int w, int h, std::vector<uint8_t>& out) {
         const float a = disc / (SS * SS), m = sym / (SS * SS);
         uint8_t* o = &out[((size_t)y * (size_t)w + (size_t)x) * 4];
         const float base[3] = {0.12f, 0.12f, 0.14f};
-        for (int c = 0; c < 3; c++) o[c] = (uint8_t)((base[c] * (1 - m) + col[which][c] * m) * a * 255 + 0.5f);
+        for (int c = 0; c < 3; c++) o[c] = (uint8_t)((base[c] * (1 - m) + col[which][c] * m) * 255 + 0.5f);   // straight alpha: SpriteBatch multiplies it in
         o[3] = (uint8_t)(a * 255 + 0.5f);
     }
 }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <xna/strict.h>
+#include "../../../shared/xna_kernels/scalar.h"   // relative: games add core/include by hand
 
 namespace xna {
 
@@ -28,33 +29,21 @@ const float Pi = 3.14159274f;
 const float PiOver2 = 1.57079637f;
 const float PiOver4 = 0.7853982f;
 const float TwoPi = 6.28318548f;
-inline float Clamp(float v, float lo, float hi) { v = (v > hi) ? hi : v; v = (v < lo) ? lo : v; return v; }
-inline int Clamp(int v, int lo, int hi) { v = (v > hi) ? hi : v; v = (v < lo) ? lo : v; return v; }
-inline float Lerp(float a, float b, float t) { return a + (b - a) * t; }
+// Bodies shared with the transpiler dialect: shared/xna_kernels/scalar.h
+inline float Clamp(float v, float lo, float hi) { return xk::clamp(v, lo, hi); }
+inline int Clamp(int v, int lo, int hi) { return xk::clamp(v, lo, hi); }
+inline float Lerp(float a, float b, float t) { return xk::lerp(a, b, t); }
 inline float Min(float a, float b) { return a < b ? a : b; }
 inline float Max(float a, float b) { return a > b ? a : b; }
 inline float ToRadians(float d) { return d * 0.0174532924f; }
 inline float ToDegrees(float r) { return r * 57.2957764f; }
 inline float Distance(float a, float b) { return std::fabs(a - b); }
-inline float Hermite(float v1, float t1, float v2, float t2, float a) {
-    float s = a, s2 = s * s, s3 = s * s2;
-    if (a == 0.0f) return v1;
-    if (a == 1.0f) return v2;
-    return (2.0f * v1 - 2.0f * v2 + t2 + t1) * s3 + (3.0f * v2 - 3.0f * v1 - 2.0f * t1 - t2) * s2 + t1 * s + v1;
-}
-inline float SmoothStep(float a, float b, float t) { t = Clamp(t, 0.0f, 1.0f); return Hermite(a, 0.0f, b, 0.0f, t); }
+inline float Hermite(float v1, float t1, float v2, float t2, float a) { return xk::hermite(v1, t1, v2, t2, a); }
+inline float SmoothStep(float a, float b, float t) { return xk::smoothstep_hermite(a, b, t); }
 inline bool IsPowerOfTwo(int v) { return v > 0 && (v & (v - 1)) == 0; }
-inline float Barycentric(float v1, float v2, float v3, float a1, float a2) { return v1 + (v2 - v1) * a1 + (v3 - v1) * a2; }
-inline float CatmullRom(float v1, float v2, float v3, float v4, float a) {
-    float n = a * a, n2 = a * n;
-    return 0.5f * (2.0f * v2 + (-v1 + v3) * a + (2.0f * v1 - 5.0f * v2 + 4.0f * v3 - v4) * n + (-v1 + 3.0f * v2 - 3.0f * v3 + v4) * n2);
-}
-inline float WrapAngle(float angle) {
-    angle = (float)std::remainder((double)angle, 6.2831854820251465);
-    if (angle <= -3.14159274f) angle += 6.28318548f;
-    else if (angle > 3.14159274f) angle -= 6.28318548f;
-    return angle;
-}
+inline float Barycentric(float v1, float v2, float v3, float a1, float a2) { return xk::barycentric(v1, v2, v3, a1, a2); }
+inline float CatmullRom(float v1, float v2, float v3, float v4, float a) { return xk::catmull_rom(v1, v2, v3, v4, a); }
+inline float WrapAngle(float angle) { return xk::wrap_angle(angle); }
 }  // namespace MathHelper
 
 struct Point {

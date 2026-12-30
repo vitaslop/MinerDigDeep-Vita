@@ -1,5 +1,6 @@
 // Hand port of D360/World.cs (non-drawing part). Line refs are to that file; odd code marked "sic" is original behaviour.
 #include "world.h"
+#include <cstring>
 
 namespace x360 {
 
@@ -55,12 +56,13 @@ void World::fixBluePrintFromEdges(int x, int y, int idx) {  // World.cs 65
     uint8_t type = tiles_[tileIndex(x, y)].type;
     if (x >= worldWidth - 5 || x < 5) {
         int num;
-        for (num = 4; num < worldWidth - 4; num++) {
+        const int ww = worldWidth < mapWidth_ ? worldWidth : mapWidth_;  // R1: stay inside the loaded map
+        for (num = 4; num < ww - 4; num++) {
             uint8_t t = tiles_[tileIndex(num, y)].type;
-            if (num > 0 && num < worldWidth && (t == EMPTY || t == DIRT_WEAK)) {
+            if (num > 0 && num < ww && (t == EMPTY || t == DIRT_WEAK)) {
                 tiles_[tileIndex(x, y)].type = ROCK;
                 tiles_[tileIndex(num, y)].type = type;
-                uint8_t up = tiles_[tileIndex(num, y - 1)].type;
+                uint8_t up = y > 0 ? tiles_[tileIndex(num, y - 1)].type : (uint8_t)ROCK;
                 if (up == EMPTY || up == DIRT_WEAK) tiles_[tileIndex(num, y - 1)].type = GEM_SAPHIRE;  // sic: 9
                 break;
             }
@@ -86,8 +88,10 @@ bool World::loadData(xna::BinaryReader& r) {  // World(ref FileStream), World.cs
         tiles_[i].edges = r.ReadByte();
         tiles_[i].damage = r.ReadSingle();
         tiles_[i].type = r.ReadByte();
+        if (tiles_[i].type >= TILE_TYPE_Count) return false;  // R3: tileData[] index
         tiles_[i].random = r.ReadByte();
     }
+    if (r.fail()) return false;
     int num2 = r.ReadInt32();
     if (r.fail() || num2 < 0 || num2 > 100000) return false;
     for (int j = 0; j < num2; j++) {
@@ -103,8 +107,11 @@ bool World::loadData(xna::BinaryReader& r) {  // World(ref FileStream), World.cs
         lanternsDist[k] = 0.0f;
     }
     // sic: loops over Minor.worldWidth/Height (still the previous game's values), not the loaded size
-    for (int l = 0; l < worldWidth; l++)
-        for (int m = 0; m < worldHeight; m++) {
+    // R1: never past the loaded map (damaged header / smaller map than the globals)
+    const int lw = worldWidth < mapWidth_ ? worldWidth : mapWidth_;
+    const int lh = worldHeight < mapHeight_ ? worldHeight : mapHeight_;
+    for (int l = 0; l < lw; l++)
+        for (int m = 0; m < lh; m++) {
             int t = tiles_[tileIndex(l, m)].type;
             if (t >= BLUE_PRINT_1_1 && t <= BLUE_PRINT_2_5) {
                 int idx = t - BLUE_PRINT_1_1;
@@ -122,12 +129,22 @@ void World::saveData(xna::BinaryWriter& w) const {  // World.cs 300
     w.WriteInt32(mapWidth_);
     w.WriteInt32(mapHeight_);
     w.WriteInt32((int32_t)tiles_.size());
-    for (size_t i = 0; i < tiles_.size(); i++) {
-        w.WriteByte(tiles_[i].edges);
-        w.WriteSingle(tiles_[i].damage);
-        w.WriteByte(tiles_[i].type);
-        w.WriteByte(tiles_[i].random);
+    // GAME: 7 bytes per tile (edges, damage as little-endian float, type, random), packed once and written in one call.
+    std::vector<uint8_t> packed(tiles_.size() * 7);
+    uint8_t* o = packed.data();
+    for (const Tile& t : tiles_) {
+        uint32_t d;
+        std::memcpy(&d, &t.damage, 4);
+        o[0] = t.edges;
+        o[1] = (uint8_t)d;
+        o[2] = (uint8_t)(d >> 8);
+        o[3] = (uint8_t)(d >> 16);
+        o[4] = (uint8_t)(d >> 24);
+        o[5] = t.type;
+        o[6] = t.random;
+        o += 7;
     }
+    w.WriteBytes(packed.data(), packed.size());
     w.WriteInt32((int32_t)boulders_.size());
     for (size_t j = 0; j < boulders_.size(); j++) boulders_[j].saveData(w);
     w.Write(false);

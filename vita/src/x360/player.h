@@ -69,7 +69,7 @@ public:
     explicit Player(const PlayerTextures& tex);
 
     void saveData(xna::BinaryWriter& w) const;
-    void loadData(xna::BinaryReader& r);
+    bool loadData(xna::BinaryReader& r);  // false: bad item type/count or cut data
 
     int getFuelCapacity() const;
     int getLanternCapacity() const;

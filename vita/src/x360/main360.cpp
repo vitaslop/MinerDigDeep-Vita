@@ -24,6 +24,7 @@
 #include "x360/first_boot.h"
 #include "pc_conv/pc_find.h"
 #include "x360/frame_step.h"
+#include "x360/devtune.h"
 #include "x360/glyphs.h"
 #include "x360/log_ring.h"
 #include "x360/shot_bmp.h"
@@ -328,7 +329,9 @@ void boot_text(const char* s, int y, int scale) {
     x360::bootTextRects(s, (W - x360::bootTextWidth(s, scale)) / 2, y, scale,
                         [](int x, int yy, int w, int h) { boot_rect(x, yy, w, h); });
 }
-void draw_boot_screen(const char* title, const char* line, float fraction) {
+// GAME: switch_360_nofiles (S28) captures the no-files screen: the next boot screen is written to screenshot.bmp.
+bool g_bootShot = false;
+void draw_boot_screen(const char* title, const char* line, float fraction, const char* line2 = nullptr) {
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
@@ -336,6 +339,7 @@ void draw_boot_screen(const char* title, const char* line, float fraction) {
     glClearColor(1.0f, 1.0f, 1.0f, 1.0f);
     boot_text(title, 170, 4);
     if (line) boot_text(line, 240, 2);
+    if (line2) boot_text(line2, 280, 2);  // only without a progress bar (it starts at 300)
     if (fraction >= 0.0f) {
         const int bx = 180, by = 300, bw = 600, bh = 24;
         glClearColor(0.35f, 0.35f, 0.35f, 1.0f);
@@ -346,6 +350,7 @@ void draw_boot_screen(const char* title, const char* line, float fraction) {
     }
     glDisable(GL_SCISSOR_TEST);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    if (g_bootShot) { g_bootShot = false; write_screenshot(); shot_wait_idle(5000); }
     vglSwapBuffers(GL_FALSE);
 }
 
@@ -364,6 +369,7 @@ void boot_progress(int stage, int done, int total, const char* what, void* user)
     float f = stage == x360::FB_StageRead ? 0.02f
               : stage == x360::FB_StageConvert ? 0.05f + 0.9f * (total > 0 ? (float)done / total : 0.0f)
                                                : 0.97f;
+    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);  // FW: a long conversion must not be suspended by the screen timer (R7)
     draw_boot_screen("Converting game files...", line, f);
 }
 double boot_now() { return sceKernelGetProcessTimeWide() / 1e6; }
@@ -562,7 +568,9 @@ int main360(void) {
     const bool glCache = sw("switch_360_glcache"), useIbo = sw("switch_360_ibo");
     xna::SetVitaGlCache(glCache);
     xna::SetVitaIbo(useIbo);
-    logf_("switches: gltiming=%d glcache=%d ibo=%d", (int)glTiming, (int)glCache, (int)useIbo);
+    const bool opaqueDraw = !sw("switch_360_noopaque");  // FW: opaque batches unblended (same picture)
+    xna::SetVitaOpaque(opaqueDraw);
+    logf_("switches: gltiming=%d glcache=%d ibo=%d opaque=%d", (int)glTiming, (int)glCache, (int)useIbo, (int)opaqueDraw);
     xna::Backend* vita = xna::CreateVitaBackend(W, H);
     DemoPadBackend backend(vita);
     backend.demo = demo;
@@ -577,11 +585,13 @@ int main360(void) {
     xna::ContentManager content(PACK_DIR);
     logf_("content ok=%d %s textures=%d fonts=%d sounds=%d", (int)content.Ok(), content.Error().c_str(),
           content.Count("texture"), content.Count("font"), content.Count("sound"));
-    if (!content.Ok()) {  // FW: say what is missing, then leave (back to the menu inside the collection)
-        for (int i = 0; i < 900; i++)
-            draw_boot_screen(converted ? "Game file not found" : "Conversion failed",
+    const bool shotNoFiles = sw("switch_360_nofiles");
+    if (!content.Ok() || shotNoFiles) {  // FW: say what is missing, then leave (back to the menu inside the collection)
+        for (int i = 0; i < (shotNoFiles ? 61 : 900); i++)
+            g_bootShot = shotNoFiles && i == 60, draw_boot_screen(converted ? "Game file not found" : "Conversion failed",
                              converted ? "Put 246447906ABC96AE73DA27729287EDBC1531E4A958 in ux0:data/MinerDigDeepVita/"
-                                       : "Check that the file is your Miner Dig Deep package and ux0 has space", -1.0f);
+                                       : "Check that the file is your Miner Dig Deep package and ux0 has space", -1.0f,
+                             converted ? "Steam version: put the game folder in ux0:data/MinerDigDeepVita/pcgame/" : nullptr);
         log_close();
         if (mdd_xgc::in_collection()) mdd_xgc::return_to_menu();
         sceKernelExitProcess(0);
@@ -631,6 +641,11 @@ int main360(void) {
     // K24 (exact): dirt wholly under the opaque sky is not drawn; switch_360_noskycull = the original draws.
     cfg.skyCull = !sw("switch_360_noskycull");
     logf_("switches: noskycull=%d", (int)!cfg.skyCull);
+    // GAME: cost-map test only: leave one draw group out (MinorConfig::costSkip bits).
+    cfg.costSkip = (sw("switch_360_skipdirt") ? 1 : 0) | (sw("switch_360_skipcomposite") ? 2 : 0) |
+                   (sw("switch_360_skipsky") ? 4 : 0) | (sw("switch_360_skipscenery") ? 8 : 0) |
+                   (sw("switch_360_skipempty") ? 16 : 0) | (sw("switch_360_skipobjects") ? 32 : 0);
+    logf_("switches: costskip=%d", cfg.costSkip);
     // GAME: X1 (objectives/X1_report.md): cheaper exact routes of the quality-4 lantern shader (rung 4). Only used on the
     // exact path (quality 4 / switch_360_lightexact); no file = rung 4 unchanged. rects = E1 (K23 disc rects), cull = E2
     // (+ per-rect lantern cull), split = E3 (+ constant regions); nofx = E3 without the two constant-alpha programs.
@@ -681,6 +696,7 @@ int main360(void) {
     hooks.introStart = [](x360::Minor& m) { m.startIntroMusic(); };
     hooks.introStop = [](x360::Minor& m) { m.stopIntroMusic(); };
     x360::setOptionsPath(planMode ? (planRoot + "/options").c_str() : SAVE_PATH("360/options"));
+    x360::setOptionsAsync(cfg.asyncSave);  // FW: same switch as the save file (switch_360_syncsave = direct write)
     x360::setGameVersionPath(planMode ? (planRoot + "/game_version.cfg").c_str() : SAVE_PATH("game_version.cfg"));
     // GAME: L1k main-menu "Play PC version (extra)": only with the PC game's pack; writes game_version.cfg
     // (game_version=pc + one-shot next=pc), the menu then leaves through ExitGame and the end of main360 relaunches.
@@ -700,12 +716,21 @@ int main360(void) {
     // FW: per-section GPU ms (switch_360_gpufinish): Minor syncs the GPU at the end of the lit-target scene.
     if (gpuFinish) game.gpuSync = []() { glFinish(); };
     if (audioRc == 0) xna::UserVolumeHook = audio_set_user_gains;  // K25 Options volumes -> mixer (before applyOptions)
+    x360::setOptionsLog([](const char* s) { logf_("%s", s); });  // GAME: "[opt] name old->new" lines
     x360::applyOptions(game);
     logf_("stage: LoadContent");
     mark(5);
     std::string err;
     bool contentOk = content.Ok() && game.LoadContent(&err);
     logf_("LoadContent %d %s", (int)contentOk, err.c_str());
+    if (!contentOk && !planMode && !autoplayOn) {  // R6: a damaged pack says so, then leaves (test plans keep the old loop)
+        for (int i = 0; i < 600; i++)
+            draw_boot_screen("Game files are missing or damaged",
+                             "Delete ux0:data/MinerDigDeepVita/pack360 and start the game again", -1.0f);
+        log_close();
+        if (mdd_xgc::in_collection()) mdd_xgc::return_to_menu();
+        sceKernelExitProcess(0);
+    }
     if (contentOk && game.dirtAtlasOn()) {
         // K23 self-check: a grid of dirt tiles (every texture, colour, quarter phase) drawn the original way and from the
         // atlas, into the lantern target and the back buffer, read back and compared. Any difference: original draws.
@@ -713,7 +738,10 @@ int main360(void) {
         const x360::DirtAtlasCheck ck = game.checkDirtAtlas(true);
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
-        const bool keep = (ck.ran && ck.diff == 0 && ck.covered > ck.px / 4) || atlasForce;
+        // GAME: S25: one level (of 255) off in under 1% of the pixels cannot be seen and saves GPU time (PS TV: 0.17%).
+        // switch_360_atlasexact = keep the atlas only when every pixel is equal.
+        const bool same = ck.diff == 0 || (!sw("switch_360_atlasexact") && ck.maxDiff <= 1 && ck.diff < ck.covered / 100);
+        const bool keep = (ck.ran && same && ck.covered > ck.px / 4) || atlasForce;
         if (!keep) game.dropDirtAtlas();
         logf_("x360 k23 atlas check: ran=%d tiles=%d px=%ld covered=%ld diff=%ld max=%d ms=%.1f -> %s", (int)ck.ran,
               ck.tiles, ck.px, ck.covered, ck.diff, ck.maxDiff, (double)(sceKernelGetProcessTimeWide() - c0) / 1000.0, keep ? "atlas ON" : "atlas OFF (original)");
@@ -813,6 +841,8 @@ int main360(void) {
     }
     static float cleanMs[108000];  // clean run: frame intervals (30 min at 60 fps), dumped once at exit
     unsigned cleanN = 0;
+    std::vector<std::pair<unsigned, std::string>> cleanMarks;  // FW: first frame and name of each script mark
+    cleanMarks.reserve(256);
     unsigned slowLines = 0;  // K19 per-frame lines: the first 5 frames and slow ones (capped)
     log_start(syncLog);
     if (clean) { logf_("[run] clean=1"); printf("[run] clean=1\n"); }
@@ -879,7 +909,10 @@ int main360(void) {
         backend.guideOn = mdd_guide::input(&backend.guideButtons);
         if (autoplayOn && contentOk) {
             apf = autoplay.begin(game);
-            for (const std::string& l : apf.logs) logf_("x360 autoplay: %s (frame %llu)", l.c_str(), frame);
+            for (const std::string& l : apf.logs) {
+                logf_("x360 autoplay: %s (frame %llu)", l.c_str(), frame);
+                if (clean) cleanMarks.emplace_back(cleanN, l);
+            }
             if (planMode) {
                 for (const x360::AutoplayScene& sc : apf.scenes) {  // ends the current scene, starts the next
                     planEndScene();
@@ -982,6 +1015,14 @@ int main360(void) {
         if (guidePaused) { lastTick += guidePaused; perf.Pause(); }
         if (leave) { if (leave == mdd_guide::TURN_OFF) mdd_xgc::turn_off() = true; break; }
         vglSwapBuffers(GL_FALSE);
+        {   // GAME: dev fps cap (devtune.h fps = fraction of 60): extra vblank waits after the swap; the fixed step
+            // catches up (2 steps per frame at 30). 0 = vsync off only (the fixed step still caps at 60). Default 1 = untouched.
+            static bool vsyncOn = true;
+            const float fp = x360::g_dev.fps;
+            if (fp <= 0.0f && vsyncOn) { vglWaitVblankStart(GL_FALSE); vsyncOn = false; logf_("[opt] fps_cap vsync off"); }
+            else if (fp > 0.0f && !vsyncOn) { vglWaitVblankStart(GL_TRUE); vsyncOn = true; logf_("[opt] fps_cap vsync on"); }
+            for (int k = 0, extra = x360::fpsExtraVblanks(fp); k < extra; k++) sceDisplayWaitVblankStart();
+        }
         const unsigned long long ts = sceKernelGetProcessTimeWide();
         // GAME: S1 under autoplay every missed vblank (>20 ms) is logged, to place the dig start's slow frames
         // Under autoplay the whole frame interval counts, as slowFrames does: gap = time spent before t0.
@@ -1077,6 +1118,7 @@ int main360(void) {
         }
     }
     game.joinSave();  // FW: the exit and relaunch below skip destructors: finish a pending save write first
+    x360::flushOptions();
     if (planMode) {  // GAME: DP1: the last scene ends with the loop
         planEndScene();
         plan_log(x360::dense_plan::planEndLine());
@@ -1091,6 +1133,18 @@ int main360(void) {
               v[(size_t)((v.size() - 1) * 0.99)], v.back(), h17, h33, cleanN);
         for (unsigned i = 0; i < cleanN; i++)  // where the >33 ms frames are, printed only at exit
             if (cleanMs[i] > 33.4f) logf_("x360 clean spike frame=%u ms=%.2f", i, cleanMs[i]);
+        // FW: worst frame per script mark; under = worst of the frames that are not over 33.4 ms
+        for (size_t k = 0; k < cleanMarks.size(); k++) {
+            const unsigned a = cleanMarks[k].first, b = k + 1 < cleanMarks.size() ? cleanMarks[k + 1].first : cleanN;
+            if (b <= a) continue;
+            std::vector<float> s(cleanMs + a, cleanMs + b);
+            std::sort(s.begin(), s.end());
+            float under = 0; unsigned o17 = 0, o33 = 0; double t = 0;
+            for (float m : s) { t += m; if (m > 33.4f) o33++; else under = m; if (m > 17.5f) o17++; }
+            logf_("x360 clean scene frames=%u fps=%.2f p99=%.2f worst=%.2f under=%.2f over17.5=%u over33.4=%u name=%s", b - a,
+                  1000.0 * s.size() / t, s[(size_t)((s.size() - 1) * 0.99)], s.back(), under, o17, o33,
+                  cleanMarks[k].second.c_str());
+        }
     }
     perfFlush("exit");
     backend.SetVibration(0, 0.0f, 0.0f);  // a pad must not keep rumbling after the game quits
@@ -1123,4 +1177,4 @@ int main360(void) { return 0; }
 #endif
 
 // Link padding (vita-elf-create fails with "segment 1 overlaps" when the code segment ends exactly where data starts; see VITA_PROFILE.md).
-extern "C" const unsigned char g_mdd_link_pad[11900] __attribute__((used)) = {1};
+extern "C" const unsigned char g_mdd_link_pad[18492] __attribute__((used)) = {1};

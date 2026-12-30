@@ -2,12 +2,12 @@
 // pthread is only linked into games that call it.
 #include <xna/content.h>
 #include <pthread.h>
-#include <condition_variable>
 #include <deque>
 #include <map>
 #include <mutex>
 #include <vector>
 #include "content_preload.h"
+#include "wake.h"
 
 namespace xna {
 namespace {
@@ -20,7 +20,7 @@ struct Worker : detail::TexturePreloader {
     };
     Backend* be;
     std::mutex m;
-    std::condition_variable cv;
+    detail::WakePoint cv;
     std::deque<std::string> queue;
     std::map<std::string, std::unique_ptr<Job> > jobs;
     bool quit = false;
@@ -43,8 +43,7 @@ struct Worker : detail::TexturePreloader {
         pthread_attr_destroy(&a);
     }
     ~Worker() override {
-        { std::lock_guard<std::mutex> l(m); quit = true; }
-        cv.notify_all();
+        { std::lock_guard<std::mutex> l(m); quit = true; cv.notify_all(); }
         for (size_t i = 0; i < th.size(); i++) pthread_join(th[i], nullptr);
     }
     void add(const std::string& key, const std::string& dxt, const std::string& file) {
