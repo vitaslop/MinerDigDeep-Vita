@@ -26,6 +26,8 @@ belong to their owners and are not covered by this licence.
 | libvorbis, libogg | link libraries (VitaSDK) | BSD-3-Clause | `licenses/libogg-libvorbis.txt` |
 | libpng | link library (VitaSDK) | PNG Reference Library License | `licenses/libpng.txt` |
 | zlib | link library (VitaSDK) | zlib | `licenses/zlib.txt` |
+| SceShaccCgExt 1.0.1 (static, from VitaSDK), https://github.com/bythos14/SceShaccCgExt/tree/v1.0.1 | link library | GPL-3.0 | `licenses/GPL-3.0.txt` |
+| newlib (C library, from VitaSDK) | link library | BSD-style licences | `licenses/newlib.txt` |
 | mathneon, taiHEN stubs | link libraries (VitaSDK) | their own permissive licences | `licenses/NOTICE.txt` |
 
 ## FFmpeg (LGPL-2.1+)
